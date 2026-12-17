@@ -11,7 +11,7 @@
         "effects": [
             "* Attack",
             "* Accuracy Modifier: -3 to hit",
-            "* Damage: 1d4"
+            "* Damage: 1d4 nonlethal"
         ]
     },
     {
@@ -33,7 +33,7 @@
         "order": "3",
         "name": "Quick Shot",
         "poise_requirement": "None",
-        "poise_cost": "+15",
+        "poise_cost": "+20",
         "description": [
             "A fast and balanced attack. Your basic poise generating damage dealing move."
         ],
@@ -163,7 +163,7 @@
         "order": "11",
         "name": "Take Aim",
         "poise_requirement": "None",
-        "poise_cost": "+5",
+        "poise_cost": "+10",
         "description": [
             "You aim carefully. A small buff that also generates a small amount of poise."
         ],
@@ -176,7 +176,7 @@
         "order": "12",
         "name": "Full Draw",
         "poise_requirement": "None",
-        "poise_cost": "+5",
+        "poise_cost": "+10",
         "description": [
             "You pull back fully on the bowstring. A small buff that also generates a small amount of poise."
         ],
@@ -282,7 +282,7 @@
             "* You are in the backline"
         ],
         "effects": [
-            "* Target ally in the same line gains +10 poise"
+            "* Target ally in the same line gains +15 poise"
         ]
     },
     {
@@ -703,7 +703,7 @@
             "* Damage: 3d4",
             "* Target loses 15 poise",
             "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 2x damage and target loses 5 poise"
+            "* On Attack Roll of 12 - Deal 2x damage and target loses an additional 5 poise"
         ]
     },
     {
@@ -816,7 +816,7 @@
             "* Critical Strike:",
             "* On Attack Roll of 12 - Instant Kill",
             "* On Attack Roll of 11 - Deal 2x damage",
-            "* Your next attack that gains benefits based on additional requirements or certain conditions being fulfilled has those requirements and conditions automatically fulfilled. It also ignores its poise requirement."
+            "* Your next attack that gains benefits based on additional requirements or certain conditions being fulfilled has those requirements and conditions automatically fulfilled. It also ignores its poise cost."
         ]
     }
 ]

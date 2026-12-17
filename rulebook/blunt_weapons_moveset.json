@@ -11,7 +11,7 @@
         "effects": [
             "* Attack",
             "* Accuracy Modifier: -3 to hit",
-            "* Damage: 1d6"
+            "* Damage: 1d6 nonlethal"
         ]
     },
     {
@@ -33,7 +33,7 @@
         "order": "3",
         "name": "Quick Smite",
         "poise_requirement": "None",
-        "poise_cost": "+20",
+        "poise_cost": "+25",
         "description": [
             "A fast, balanced attack. A standard way to gain poise and deal damage at the same time."
         ],
@@ -231,7 +231,7 @@
         ],
         "additional_requirements": [],
         "effects": [
-            "* Target ally in the same line as you gains +10 Poise"
+            "* Target ally in the same line as you gains +15 Poise"
         ]
     },
     {
@@ -317,7 +317,9 @@
         "description": [
             "You and a teammate work together. A buff that effectively grants accuracy for 3 moves: one for you and 2 for an ally. With some target focusing, this accuracy bonus is improved."
         ],
-        "additional_requirements": [],
+        "additional_requirements": [
+            "* Must have an adjacent ally to target"
+        ],
         "effects": [
             "* You an a target adjacent ally gain +1 to hit until the end of the next round",
             "* This bonus is increased to +2 to hit when one of you attacks a target damaged by the other in the same round"
@@ -473,7 +475,9 @@
         "description": [
             "You are good at using your shield to deflect magic. A powerful defensive option against spellcasters."
         ],
-        "additional_requirements": [],
+        "additional_requirements": [
+            "* Must have a shield equipped"
+        ],
         "effects": [
             "* Until the end of the next round, magic attacks against you deal half damage"
         ]

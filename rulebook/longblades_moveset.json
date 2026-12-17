@@ -11,7 +11,7 @@
         "effects": [
             "* Attack",
             "* Accuracy Modifier: -3 to hit",
-            "* Damage: 1d6"
+            "* Damage: 1d6 nonlethal"
         ]
     },
     {
@@ -32,7 +32,7 @@
         "order": "3",
         "name": "Quick Slash",
         "poise_requirement": "None",
-        "poise_cost": "+15",
+        "poise_cost": "+20",
         "description": [
             "A light attack to gain momentum. Your baseline poise generating move that you can almost always execute."
         ],
@@ -62,7 +62,7 @@
         "order": "5",
         "name": "Flicker Slash",
         "poise_requirement": "None",
-        "poise_cost": "+5",
+        "poise_cost": "+10",
         "description": [
             "A quick flick of the wrist for a fast and accurate attack. Useful against enemies with high AC when you only need a little bit more poise to reach another move's requirements. Not a good choice if you need to recover a lot of poise quickly."
         ],
@@ -259,7 +259,7 @@
         "order": "18",
         "name": "Driveby Slash",
         "poise_requirement": "None",
-        "poise_cost": "+15",
+        "poise_cost": "+20",
         "description": [
             "A light attack from horseback. A stronger version of Quick Slash owing to accuracy granted by the speed of your mount."
         ],
@@ -334,7 +334,7 @@
             "* You have at least 1 adjacent ally"
         ],
         "effects": [
-            "* An adjacent ally gains +5 poise"
+            "* An adjacent ally gains +10 poise"
         ]
     },
     {

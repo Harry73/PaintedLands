@@ -11,7 +11,7 @@
         "effects": [
             "* Attack",
             "* Accuracy Modifier: -3 to hit",
-            "* Damage: 1d4"
+            "* Damage: 1d4 nonlethal"
         ]
     },
     {
@@ -34,7 +34,7 @@
         "order": "3",
         "name": "Quick Slice",
         "poise_requirement": "None",
-        "poise_cost": "+15",
+        "poise_cost": "+20",
         "description": [
             "A fast and balanced attack. A basic move to generate poise and deal some damage."
         ],
@@ -100,9 +100,9 @@
         "order": "7",
         "name": "Vanish",
         "poise_requirement": "None",
-        "poise_cost": "-5",
+        "poise_cost": "+25",
         "description": [
-            "You find cover and hide. A great way to utilize special positions that provide cover."
+            "You find cover and hide. A great way to utilize special positions that provide cover and gain a lot of poise."
         ],
         "additional_requirements": [],
         "effects": [
@@ -113,15 +113,16 @@
         "order": "8",
         "name": "Ready For The Kill",
         "poise_requirement": "None",
-        "poise_cost": "+30",
+        "poise_cost": "+5",
         "description": [
-            "You prepare for a lethal attack. A powerful poise generating move if you manage to find cover."
+            "You prepare for a lethal attack. Increase your potential damage output as long as you've found cover"
         ],
         "additional_requirements": [
             "* You are hidden behind cover"
         ],
         "effects": [
-            "* None"
+            "* +1 Accuracy Token",
+            "* +1D damage on your next attack"
         ]
     },
     {
@@ -212,7 +213,7 @@
         "order": "14",
         "name": "Stalk",
         "poise_requirement": "None",
-        "poise_cost": "+10",
+        "poise_cost": "+15",
         "description": [
             "You carefully advance. A mobility move that also generates poise."
         ],
@@ -331,7 +332,7 @@
         "order": "22",
         "name": "Shadow Slice",
         "poise_requirement": "None",
-        "poise_cost": "+10",
+        "poise_cost": "+15",
         "description": [
             "A fast attack from stealth. An alternative to Quick Slice if you are hidden."
         ],
@@ -498,7 +499,7 @@
         "order": "32",
         "name": "Spinning Slice",
         "poise_requirement": "None",
-        "poise_cost": "+10",
+        "poise_cost": "+15",
         "description": [
             "You spin your daggers quickly. A poise generating move for dual wielding shortblade users."
         ],
@@ -783,7 +784,7 @@
             "* Damage: 2d4",
             "* Critical Strike:",
             "* On Attack Roll of 12 - Instant Kill",
-            "* On Attack Roll fo 11 - Deal 4x damage",
+            "* On Attack Roll of 11 - Deal 4x damage",
             "* If this attack kills the target, your poise becomes 90"
         ]
     },

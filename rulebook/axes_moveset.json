@@ -11,7 +11,7 @@
         "effects": [
             "* Attack",
             "* Accuracy Modifier: -3 to hit",
-            "* Damage: 1d8"
+            "* Damage: 1d8 nonlethal"
         ]
     },
     {
@@ -33,7 +33,7 @@
         "order": "3",
         "name": "Haft Strike",
         "poise_requirement": "None",
-        "poise_cost": "+10",
+        "poise_cost": "+15",
         "description": [
             "A balanced attack with your hand up the axe's shaft. Your basic poise generation move."
         ],
@@ -194,7 +194,7 @@
         "order": "13",
         "name": "Forge Onward",
         "poise_requirement": "None",
-        "poise_cost": "+5",
+        "poise_cost": "+10",
         "description": [
             "You move forward aggressively. A way to gain a little poise while you maneuver forward."
         ],
@@ -491,7 +491,7 @@
         ],
         "additional_requirements": [],
         "effects": [
-            "* If you or an ally successfully executed a critical strike since the beginning of your last turn, gain an additional +10 poise"
+            "* If you or an ally successfully executed a critical strike since the beginning of your last turn, gain an additional +15 poise"
         ]
     },
     {

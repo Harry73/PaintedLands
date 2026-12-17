@@ -11,7 +11,7 @@
         "effects": [
             "* Attack",
             "* Accuracy Modifier: -3 to hit",
-            "* Damage: 1d8"
+            "* Damage: 1d8 nonlethal"
         ]
     },
     {
@@ -33,7 +33,7 @@
         "order": "3",
         "name": "Quick Thrust",
         "poise_requirement": "None",
-        "poise_cost": "+15",
+        "poise_cost": "+20",
         "description": [
             "A fast attack. Your basic option to generate poise while dealing damage."
         ],
@@ -245,7 +245,7 @@
         "order": "16",
         "name": "Cavalier's Thrust",
         "poise_requirement": "None",
-        "poise_cost": "+15",
+        "poise_cost": "+20",
         "description": [
             "You attack quickly from horseback. A basic poise generation attack to use while mounted."
         ],
@@ -671,7 +671,7 @@
         "order": "41",
         "name": "Sapping Thrust",
         "poise_requirement": "None",
-        "poise_cost": "+5",
+        "poise_cost": "+10",
         "description": [
             "An attack that drains momentum. An attack that generates poise and also damages the target's poise."
         ],
