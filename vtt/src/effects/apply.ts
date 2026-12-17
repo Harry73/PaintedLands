@@ -1,0 +1,189 @@
+/**
+ * Applying damage, poise loss, healing, and combat conditions (Bleed, Stunned) to actors,
+ * always posting a clean summary card with a square Undo button.
+ */
+import { SYSTEM_ID } from "../config.ts";
+import { esc } from "../chat/html.ts";
+import type { UndoRecord } from "../chat/undo.ts";
+import type { CharacterModel } from "../data/actor.ts";
+import { applyTokenDelta } from "../rules/tokens.ts";
+
+export interface HitPayload {
+    sourceName: string;
+    damage: number;
+    nonlethal?: boolean;
+    instantKill?: boolean;
+    poiseDamage?: number;
+    bleedFormula?: string;
+    stun?: boolean;
+    attackTotal?: number;
+    /** Armor tokens the target already spent against this specific attack. */
+    armorTokensBonus?: number;
+    /** Skip the AC check (e.g. Shift-click Apply, direct damage spell, or bleed tick). */
+    bypassAC?: boolean;
+    /** True for DoT ticks (e.g. Bleed), which are not hits and bypass flat hit Damage Reduction. */
+    bypassDR?: boolean;
+}
+
+export interface ActorDeltaPayload {
+    healthDelta?: number;
+    poiseDelta?: number;
+    accuracyTokensDelta?: number;
+    armorTokensDelta?: number;
+}
+
+/** Apply a direct resource/token delta to an actor and return an UndoRecord for it. */
+export async function applyActorDelta(actor: Actor.Implementation, delta: ActorDeltaPayload): Promise<UndoRecord> {
+    const sys = actor.system as unknown as CharacterModel;
+    const update: Record<string, unknown> = {};
+    const record: NonNullable<UndoRecord["actorChanges"]>[number] = { actorUuid: actor.uuid! };
+
+    if (delta.healthDelta) {
+        record.previousHealth = sys.health.value;
+        update["system.health.value"] = Math.max(0, Math.min(sys.health.max, sys.health.value + delta.healthDelta));
+    }
+    if (delta.poiseDelta) {
+        record.poiseDelta = delta.poiseDelta;
+        update["system.poise.value"] = sys.poise.value + delta.poiseDelta;
+    }
+    if (delta.accuracyTokensDelta || delta.armorTokensDelta) {
+        record.previousTokens = { accuracy: sys.tokens.accuracy, armor: sys.tokens.armor };
+        const res = applyTokenDelta(sys.tokens, delta.accuracyTokensDelta ?? 0, delta.armorTokensDelta ?? 0);
+        update["system.tokens.accuracy"] = res.next.accuracy;
+        update["system.tokens.armor"] = res.next.armor;
+    }
+
+    if (Object.keys(update).length) {
+        await actor.update(update as never);
+    }
+    return { actorChanges: [record] };
+}
+
+/** Apply an incoming hit (or direct effect) to a single target actor and post an undoable chat card. */
+export async function applyHitToActor(actor: Actor.Implementation, hit: HitPayload): Promise<void> {
+    const sys = actor.system as unknown as CharacterModel;
+    const effectiveAc = sys.ac + (hit.armorTokensBonus ?? 0);
+
+    // Check hit vs AC unless bypassed (e.g., Shift-click, AoE spell, or bleed tick).
+    if (!hit.bypassAC && hit.attackTotal !== undefined && hit.attackTotal < effectiveAc) {
+        const acNote = hit.armorTokensBonus ? `${sys.ac} + ${hit.armorTokensBonus} Armor Token` : `${sys.ac}`;
+        const html = `
+            <div class="pl-card pl-apply-card pl-miss">
+                <header class="pl-card-header">
+                    <span class="pl-card-title">${esc(actor.name)} — Missed</span>
+                    <span class="pl-badge pl-badge-muted">${esc(hit.sourceName)}</span>
+                </header>
+                <div class="pl-card-body">
+                    <p>Attack <strong>${hit.attackTotal}</strong> did not meet AC <strong>${effectiveAc}</strong> (${acNote}).</p>
+                </div>
+            </div>
+        `;
+        await ChatMessage.create({
+            speaker: ChatMessage.getSpeaker({ actor: actor as never }),
+            content: html,
+        } as never);
+        return;
+    }
+
+    const update: Record<string, unknown> = {};
+    const actorUndo: NonNullable<UndoRecord["actorChanges"]>[number] = { actorUuid: actor.uuid! };
+    const summaryLines: string[] = [];
+
+    const prevHealth = sys.health.value;
+    if (hit.instantKill) {
+        actorUndo.previousHealth = prevHealth;
+        update["system.health.value"] = 0;
+        summaryLines.push(`<strong>Instant Kill!</strong> Health ${prevHealth} → <strong>0</strong>`);
+    } else if (hit.damage > 0) {
+        const dr = !hit.bypassDR ? sys.damageReduction : 0;
+        const taken = Math.max(0, hit.damage - dr);
+        actorUndo.previousHealth = prevHealth;
+        const nextHealth = Math.max(0, prevHealth - taken);
+        update["system.health.value"] = nextHealth;
+        const nl = hit.nonlethal ? " (nonlethal)" : "";
+        const drNote = dr > 0 ? ` (${hit.damage} − ${dr} DR)` : "";
+        summaryLines.push(`Took <strong>${taken}</strong> damage${nl}${drNote}: Health ${prevHealth} → <strong>${nextHealth}</strong>`);
+    }
+
+    if (hit.poiseDamage && hit.poiseDamage > 0) {
+        actorUndo.poiseDelta = -hit.poiseDamage;
+        const nextPoise = sys.poise.value - hit.poiseDamage;
+        update["system.poise.value"] = nextPoise;
+        summaryLines.push(`Lost <strong>${hit.poiseDamage}</strong> Poise: ${sys.poise.value} → <strong>${nextPoise}</strong>`);
+    }
+
+    if (Object.keys(update).length) {
+        await actor.update(update as never);
+    }
+
+    const createdEffectIds: string[] = [];
+    const effectsToCreate: Record<string, unknown>[] = [];
+
+    if (hit.bleedFormula) {
+        effectsToCreate.push({
+            name: `Bleed (${hit.bleedFormula})`,
+            img: "icons/svg/blood.svg",
+            statuses: ["bleed"],
+            system: {
+                category: "condition",
+                bleedFormula: hit.bleedFormula,
+                endsWithCombat: true,
+                summary: `Takes ${hit.bleedFormula} Bleed damage at the start of each turn.`,
+            },
+        });
+        summaryLines.push(`Inflicted <strong>Bleed ${esc(hit.bleedFormula)}</strong>`);
+    }
+
+    if (hit.stun) {
+        effectsToCreate.push({
+            name: "Stunned",
+            img: "icons/svg/daze.svg",
+            statuses: ["stunned"],
+            duration: { rounds: 1 },
+            system: {
+                category: "condition",
+                bleedFormula: "",
+                endsWithCombat: true,
+                summary: "Stunned.",
+            },
+        });
+        summaryLines.push(`Inflicted <strong>Stunned</strong>`);
+    }
+
+    if (effectsToCreate.length) {
+        const created = (await actor.createEmbeddedDocuments("ActiveEffect", effectsToCreate as never)) as ActiveEffect.Implementation[];
+        for (const e of created) if (e.id) createdEffectIds.push(e.id);
+    }
+
+    if (!summaryLines.length) {
+        summaryLines.push("Hit applied (no numeric damage).");
+    }
+
+    const undo: UndoRecord = {
+        actorChanges: Object.keys(update).length ? [actorUndo] : [],
+        createdEffects: createdEffectIds.length ? [{ actorUuid: actor.uuid!, effectIds: createdEffectIds }] : [],
+    };
+
+    const html = `
+        <div class="pl-card pl-apply-card">
+            <header class="pl-card-header">
+                <span class="pl-card-title">${esc(actor.name)}</span>
+                <span class="pl-badge">${esc(hit.sourceName)}</span>
+            </header>
+            <div class="pl-card-body">
+                <ul class="pl-result-list">${summaryLines.map((l) => `<li>${l}</li>`).join("")}</ul>
+            </div>
+            <footer class="pl-card-footer pl-footer-right">
+                <button type="button" class="pl-btn pl-btn-undo" data-action="undo" title="Undo">
+                    <i class="fa-solid fa-rotate-left"></i>
+                </button>
+            </footer>
+        </div>
+    `;
+
+    await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor: actor as never }),
+        content: html,
+        flags: { [SYSTEM_ID]: { undo } },
+    } as never);
+}

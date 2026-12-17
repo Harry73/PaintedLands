@@ -1,0 +1,113 @@
+<section class="tab pl-tab pl-actions-tab {{tab.cssClass}}" data-group="primary" data-tab="actions">
+  <div class="pl-quick-skills">
+    <span class="pl-section-kicker">Vagabond Checks</span>
+    <div class="pl-pill-row">
+      {{#each vagabondSkills as |sk|}}
+      <button type="button" class="pl-skill-pill" data-action="rollSkill" data-skill="{{sk.key}}" title="{{sk.description}} (Shift-click for quick neutral roll)">
+        {{sk.label}} <strong>{{sk.value}}</strong>
+      </button>
+      {{/each}}
+    </div>
+  </div>
+
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h3>Weapon Moves</h3>
+      <button type="button" class="pl-btn-sm" data-action="openCompendium" data-pack="moves">
+        <i class="fa-solid fa-book-open"></i> Moves Compendium
+      </button>
+    </div>
+
+    {{#if moveGroups.length}}
+      {{#each moveGroups as |group|}}
+      <div class="pl-move-group">
+        <h4 class="pl-group-title">
+          {{group.label}}
+          <span class="pl-muted">Skill {{group.skillLevel}}</span>
+          {{#if group.isEquipped}}<span class="pl-chip pl-chip-accent">Equipped</span>{{/if}}
+        </h4>
+        <div class="pl-move-list">
+          {{#each group.moves as |m|}}
+          <div class="pl-move-row {{#unless m.metPoise}}pl-move-locked{{/unless}}" data-item-id="{{m.id}}">
+            <div class="pl-move-main">
+              <span class="pl-move-order">#{{m.order}}</span>
+              <a class="pl-move-name" data-action="toggleMoveDetails" title="Click to inspect move details">{{m.name}}</a>
+              <span class="pl-move-summary">{{m.summary}}</span>
+              <div class="pl-move-badges">
+                {{#if m.poiseRequirement}}
+                <span class="pl-badge {{#unless m.metPoise}}pl-badge-warn{{/unless}}" title="Poise Requirement">Req {{m.poiseRequirement}}</span>
+                {{/if}}
+                <span class="pl-badge {{#if m.poisePositive}}pl-badge-gain{{else if m.poiseNegative}}pl-badge-cost{{/if}}" title="Poise Cost/Gain">{{m.poiseCostLabel}}</span>
+              </div>
+              <button type="button" class="pl-btn-use" data-action="useMove" title="Execute {{m.name}} (Shift-click to skip dialog)">
+                Use
+              </button>
+            </div>
+            <div class="pl-move-expand" hidden>
+              {{#if m.additionalRequirements.length}}
+              <p class="pl-req-line"><strong>Requires:</strong> {{#each m.additionalRequirements as |r|}}{{r}}{{#unless @last}}; {{/unless}}{{/each}}</p>
+              {{/if}}
+              {{#if m.effects.length}}
+              <ul class="pl-effect-bullets">
+                {{#each m.effects as |e|}}<li>{{e}}</li>{{/each}}
+              </ul>
+              {{/if}}
+              {{{m.description}}}
+            </div>
+          </div>
+          {{/each}}
+        </div>
+      </div>
+      {{/each}}
+    {{else}}
+      <p class="pl-empty">No Weapon Moves yet. Drag moves onto this sheet from the <strong>Moves Compendium</strong>.</p>
+    {{/if}}
+  </div>
+
+  {{#if spiritwrests.length}}
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h3>Spiritwresting Spells</h3>
+    </div>
+    <div class="pl-move-list">
+      {{#each spiritwrests as |sp|}}
+      <div class="pl-move-row" data-item-id="{{sp.id}}">
+        <div class="pl-move-main">
+          <img class="pl-row-icon" src="{{sp.img}}" alt="" />
+          <a class="pl-move-name" data-action="editItem">{{sp.name}}</a>
+          <span class="pl-move-summary">
+            {{#if sp.charged}}
+              <span class="pl-badge pl-badge-gain">Charged{{#if sp.capturedSpirit}}: {{sp.capturedSpirit}}{{/if}}</span>
+            {{else}}
+              <span class="pl-badge pl-badge-muted">Uncharged</span>
+            {{/if}}
+            {{#if sp.usedThisRest}}<span class="pl-badge pl-badge-warn">Used this rest</span>{{/if}}
+          </span>
+          <div class="pl-row-actions">
+            <button type="button" class="pl-btn-sm" data-action="chargeSpell" title="Capture a spirit into this spell">Charge</button>
+            <button type="button" class="pl-btn-use" data-action="castSpell">Cast</button>
+          </div>
+        </div>
+      </div>
+      {{/each}}
+    </div>
+  </div>
+  {{/if}}
+
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h3>Basic Combat Actions</h3>
+    </div>
+    <div class="pl-basic-grid">
+      {{#each basicActions as |act|}}
+      <button type="button" class="pl-basic-btn" data-action="useBasicAction" data-action-id="{{act.id}}" title="{{act.summary}}">
+        <i class="{{act.icon}}"></i>
+        <span>
+          <strong>{{act.name}}</strong>
+          <small>{{act.summary}}</small>
+        </span>
+      </button>
+      {{/each}}
+    </div>
+  </div>
+</section>

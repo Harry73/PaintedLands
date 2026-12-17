@@ -1,0 +1,1232 @@
+/* The Painted Lands — Foundry VTT v14 Styles */
+
+.painted-lands {
+    --pl-green: #215e2f;
+    --pl-green-bright: #2e8442;
+    --pl-earth: #6e3b14;
+    --pl-earth-soft: rgba(110, 59, 20, 0.16);
+    --pl-gold: #c9963b;
+    --pl-crimson: #9e2a2b;
+    --pl-crimson-soft: rgba(158, 42, 43, 0.18);
+    --pl-border: rgba(140, 120, 95, 0.35);
+    --pl-surface: rgba(0, 0, 0, 0.12);
+    --pl-muted: #9b9387;
+}
+
+/* -------------------------------------------- */
+/*  Actor Sheet Layout & Header                 */
+/* -------------------------------------------- */
+
+.painted-lands.actor .window-content {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    overflow: hidden;
+}
+
+.pl-sheet-header {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding-bottom: 8px;
+    border-bottom: 2px solid var(--pl-earth);
+}
+
+.pl-portrait {
+    width: 84px;
+    height: 84px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 2px solid var(--pl-earth);
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+.pl-header-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pl-header-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pl-actor-name {
+    flex: 1;
+    font-size: 1.3rem;
+    font-weight: 700;
+    height: 32px;
+    padding: 2px 8px;
+}
+
+.pl-header-controls {
+    display: flex;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+.pl-vitals-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: stretch;
+}
+
+.pl-vital {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 8px;
+    border: 1px solid var(--pl-border);
+    border-radius: 5px;
+    background: var(--pl-surface);
+}
+
+.pl-vital-label {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pl-muted);
+    font-weight: 600;
+}
+
+.pl-vital-inputs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.pl-vital-inputs input[type="number"] {
+    width: 52px;
+    text-align: center;
+    font-weight: 700;
+    height: 24px;
+    padding: 0 4px;
+}
+
+.pl-vital-ac {
+    align-items: center;
+    min-width: 54px;
+}
+
+.pl-ac-value {
+    font-size: 1.25rem;
+    font-weight: 800;
+    line-height: 24px;
+    color: var(--pl-gold);
+}
+
+.pl-token-controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.pl-token-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.82rem;
+}
+
+.pl-token-name {
+    font-weight: 600;
+    color: var(--pl-muted);
+}
+
+.pl-nudge {
+    min-width: 22px;
+    height: 22px;
+    padding: 0 4px;
+    font-size: 0.75rem;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pl-status-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    font-size: 0.85rem;
+}
+
+.pl-inline-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pl-inline-field select {
+    height: 24px;
+    padding: 0 6px;
+}
+
+.pl-special-pos {
+    width: 200px;
+    height: 24px;
+    padding: 0 6px;
+}
+
+.pl-inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+}
+
+/* -------------------------------------------- */
+/*  Tabs & Sections                             */
+/* -------------------------------------------- */
+
+.painted-lands .sheet-tabs {
+    border-bottom: 1px solid var(--pl-border);
+    flex: 0 0 auto;
+}
+
+.pl-tab {
+    flex: 1;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.pl-section {
+    margin-bottom: 14px;
+}
+
+.pl-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--pl-border);
+    padding-bottom: 4px;
+}
+
+.pl-section-head h3,
+.pl-section-head h4 {
+    margin: 0;
+}
+
+.pl-muted {
+    color: var(--pl-muted);
+    font-weight: 400;
+    font-size: 0.85em;
+}
+
+.pl-hint {
+    font-size: 0.8rem;
+    color: var(--pl-muted);
+    margin: 4px 0 8px;
+}
+
+.pl-empty {
+    font-size: 0.85rem;
+    color: var(--pl-muted);
+    font-style: italic;
+    margin: 6px 0;
+}
+
+.pl-chip {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 10px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    background: var(--pl-earth-soft);
+    border: 1px solid var(--pl-border);
+}
+
+.pl-chip-accent {
+    background: rgba(33, 94, 47, 0.25);
+    border-color: var(--pl-green-bright);
+}
+
+/* -------------------------------------------- */
+/*  Actions Tab                                 */
+/* -------------------------------------------- */
+
+.pl-quick-skills {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 12px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    background: var(--pl-surface);
+    border: 1px solid var(--pl-border);
+}
+
+.pl-section-kicker {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pl-muted);
+    font-weight: 700;
+}
+
+.pl-pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.pl-skill-pill {
+    padding: 3px 9px;
+    font-size: 0.82rem;
+    border-radius: 14px;
+    height: auto;
+    line-height: 1.3;
+}
+
+.pl-group-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0 4px;
+    font-size: 0.92rem;
+}
+
+.pl-move-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.pl-move-row {
+    border: 1px solid var(--pl-border);
+    border-radius: 5px;
+    background: var(--pl-surface);
+    padding: 5px 8px;
+}
+
+.pl-move-row.pl-move-locked {
+    opacity: 0.72;
+    border-color: rgba(158, 42, 43, 0.45);
+}
+
+.pl-move-main {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pl-move-order {
+    font-size: 0.75rem;
+    color: var(--pl-muted);
+    min-width: 24px;
+    font-family: monospace;
+}
+
+.pl-move-name {
+    font-weight: 700;
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+.pl-move-name:hover {
+    text-decoration: underline;
+}
+
+.pl-move-summary {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.8rem;
+    color: var(--pl-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pl-move-badges {
+    display: flex;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.pl-move-expand {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--pl-border);
+    font-size: 0.84rem;
+}
+
+.pl-effect-bullets {
+    margin: 4px 0;
+    padding-left: 18px;
+}
+
+.pl-req-line {
+    margin: 0 0 4px;
+    color: var(--pl-gold);
+}
+
+.pl-basic-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.pl-basic-btn {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    text-align: left;
+    padding: 6px 8px;
+    height: auto;
+    line-height: 1.25;
+}
+
+.pl-basic-btn i {
+    margin-top: 2px;
+    width: 16px;
+    text-align: center;
+}
+
+.pl-basic-btn span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.pl-basic-btn small {
+    font-size: 0.75rem;
+    color: var(--pl-muted);
+    font-weight: 400;
+}
+
+/* -------------------------------------------- */
+/*  Skills, Tables, Equipment, Effects, Bio     */
+/* -------------------------------------------- */
+
+.pl-skill-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.pl-skill-card {
+    border: 1px solid var(--pl-border);
+    border-radius: 5px;
+    padding: 6px 8px;
+    background: var(--pl-surface);
+}
+
+.pl-skill-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.pl-skill-roll-btn {
+    font-weight: 700;
+    padding: 2px 10px;
+    height: 26px;
+}
+
+.pl-skill-input {
+    width: 52px;
+    text-align: center;
+    font-weight: 700;
+    height: 26px;
+}
+
+.pl-skill-desc {
+    margin: 4px 0 0;
+    font-size: 0.78rem;
+    color: var(--pl-muted);
+}
+
+.pl-two-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.pl-level-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.pl-level-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 6px;
+    border-radius: 4px;
+    background: var(--pl-surface);
+}
+
+.pl-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+}
+
+.pl-table th,
+.pl-table td {
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--pl-border);
+    text-align: left;
+}
+
+.pl-table-actions,
+.pl-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.pl-slot-section {
+    margin-bottom: 10px;
+}
+
+.pl-slot-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 6px;
+    background: var(--pl-earth-soft);
+    border-radius: 4px;
+    margin-bottom: 4px;
+}
+
+.pl-slot-head h4 {
+    margin: 0;
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.pl-slot-empty {
+    font-size: 0.8rem;
+    color: var(--pl-muted);
+    font-style: italic;
+    padding: 2px 10px;
+}
+
+.pl-equip-row,
+.pl-effect-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--pl-border);
+}
+
+.pl-effect-row.is-disabled {
+    opacity: 0.55;
+}
+
+.pl-equip-toggle {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    padding: 0;
+    border-radius: 4px;
+    border: 1px solid var(--pl-border);
+    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pl-equip-toggle.is-equipped {
+    background: var(--pl-green);
+    border-color: var(--pl-green-bright);
+    color: #fff;
+}
+
+.pl-equip-spacer {
+    width: 22px;
+    display: inline-block;
+}
+
+.pl-row-icon {
+    width: 22px;
+    height: 22px;
+    object-fit: cover;
+    border-radius: 3px;
+}
+
+.pl-equip-name {
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.pl-equip-mods {
+    flex: 1;
+    font-size: 0.8rem;
+    color: var(--pl-muted);
+}
+
+.pl-details-box summary {
+    cursor: pointer;
+    font-weight: 700;
+    padding: 4px 0;
+}
+
+.pl-trait-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pl-trait-row,
+.pl-list-edit-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+
+.pl-trait-row input[type="text"],
+.pl-list-edit-row input[type="text"] {
+    flex: 1;
+}
+
+/* -------------------------------------------- */
+/*  Item Sheet                                  */
+/* -------------------------------------------- */
+
+.painted-lands.item .window-content {
+    overflow-y: auto;
+}
+
+.pl-item-sheet {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 8px;
+}
+
+.pl-item-header {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    border-bottom: 2px solid var(--pl-earth);
+    padding-bottom: 8px;
+}
+
+.pl-item-img {
+    width: 54px;
+    height: 54px;
+    object-fit: cover;
+    border-radius: 5px;
+    border: 1px solid var(--pl-earth);
+    cursor: pointer;
+}
+
+.pl-item-title-block {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.pl-item-name {
+    font-size: 1.15rem;
+    font-weight: 700;
+}
+
+.pl-form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.pl-field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 0.82rem;
+}
+
+.pl-field-wide {
+    grid-column: 1 / -1;
+}
+
+.pl-shield-check {
+    margin-top: -2px;
+}
+
+/* -------------------------------------------- */
+/*  Buttons & Badges                            */
+/* -------------------------------------------- */
+
+.pl-btn-sm {
+    height: 24px;
+    padding: 0 8px;
+    font-size: 0.78rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.pl-btn-use {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    background: var(--pl-green);
+    color: #fff;
+    border: 1px solid var(--pl-green-bright);
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.pl-btn-use:hover {
+    background: var(--pl-green-bright);
+}
+
+.pl-icon-btn {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.78rem;
+}
+
+.pl-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    background: rgba(110, 59, 20, 0.25);
+    border: 1px solid rgba(110, 59, 20, 0.5);
+}
+
+.pl-badge-gain {
+    background: rgba(33, 94, 47, 0.25);
+    border-color: var(--pl-green-bright);
+    color: #7ee093;
+}
+
+.pl-badge-cost {
+    background: rgba(158, 42, 43, 0.22);
+    border-color: var(--pl-crimson);
+    color: #f39a9a;
+}
+
+.pl-badge-warn {
+    background: rgba(180, 90, 20, 0.28);
+    border-color: #d97706;
+    color: #fbbf24;
+}
+
+.pl-badge-muted {
+    background: rgba(128, 128, 128, 0.2);
+    border-color: rgba(128, 128, 128, 0.4);
+}
+
+/* -------------------------------------------- */
+/*  Chat Cards                                  */
+/* -------------------------------------------- */
+
+.pl-card {
+    border: 2px solid #5c3415;
+    border-radius: 6px;
+    overflow: hidden;
+    background: rgba(24, 22, 19, 0.92);
+    color: #f1ece4;
+    font-size: 0.88rem;
+}
+
+.pl-card.pl-undone .pl-card-title,
+.pl-card.pl-undone .pl-card-body {
+    text-decoration: line-through;
+    opacity: 0.55;
+}
+
+.pl-card.pl-undone .pl-card-footer button {
+    opacity: 0.45;
+    pointer-events: none;
+}
+
+.pl-card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 8px;
+    background: #1f5a2c;
+    color: #fff;
+    border-bottom: 2px solid #5c3415;
+}
+
+.pl-card-heading {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.pl-card-title {
+    font-weight: 700;
+    font-size: 0.96rem;
+    line-height: 1.2;
+}
+
+.pl-card-subtitle {
+    font-size: 0.74rem;
+    opacity: 0.85;
+}
+
+.pl-card-body {
+    padding: 7px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pl-card-body p {
+    margin: 0;
+}
+
+.pl-roll-box {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.pl-roll-damage {
+    border-color: rgba(201, 150, 59, 0.45);
+}
+
+.pl-roll-summary {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 4px 8px;
+    cursor: pointer;
+}
+
+.pl-roll-summary:hover {
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.pl-roll-label {
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #c5bdb1;
+}
+
+.pl-roll-total {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #fff;
+}
+
+.pl-roll-sub {
+    margin-left: auto;
+    font-size: 0.76rem;
+    color: #b7afa2;
+}
+
+.pl-dice-detail {
+    padding: 4px 8px 6px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.12);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+}
+
+.pl-dice-detail[hidden],
+.pl-dice-detail.pl-collapsed {
+    display: none;
+}
+
+.pl-dice-row {
+    display: flex;
+    gap: 5px;
+    align-items: center;
+}
+
+.pl-die {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-weight: 800;
+    font-size: 0.86rem;
+    background: #37322c;
+    border: 1px solid #8a7f72;
+    color: #fff;
+}
+
+.pl-die-dropped {
+    opacity: 0.45;
+    text-decoration: line-through;
+}
+
+.pl-die-pass {
+    background: #1f5a2c;
+    border-color: #4ade80;
+}
+
+.pl-die-fail {
+    background: #7f1d1d;
+    border-color: #f87171;
+}
+
+.pl-skill-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.pl-outcome-badge {
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-weight: 800;
+    font-size: 0.82rem;
+}
+
+.pl-outcome-full {
+    background: #1f5a2c;
+    color: #bbf7d0;
+}
+
+.pl-outcome-partial {
+    background: #854d0e;
+    color: #fef08a;
+}
+
+.pl-outcome-failure {
+    background: #7f1d1d;
+    color: #fecaca;
+}
+
+.pl-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 0.75rem;
+    color: #b7afa2;
+}
+
+.pl-crit-banner {
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: rgba(201, 150, 59, 0.22);
+    border: 1px solid #c9963b;
+    color: #fde68a;
+    font-size: 0.82rem;
+}
+
+.pl-d6-box {
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.05);
+    font-size: 0.8rem;
+}
+
+.pl-d6-lines {
+    margin-top: 3px;
+    color: #c5bdb1;
+}
+
+.pl-tag-row,
+.pl-armor-spends {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.pl-tag {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 0.74rem;
+    background: rgba(255, 255, 255, 0.1);
+}
+
+.pl-tag-buff {
+    background: rgba(33, 94, 47, 0.35);
+    color: #bbf7d0;
+}
+
+.pl-tag-cond {
+    background: rgba(158, 42, 43, 0.38);
+    color: #fecaca;
+}
+
+.pl-notes-list,
+.pl-result-list {
+    margin: 0;
+    padding-left: 16px;
+    font-size: 0.8rem;
+    color: #ddd6cb;
+}
+
+.pl-card-footer {
+    display: flex;
+    gap: 4px;
+    padding: 5px 6px;
+    background: rgba(0, 0, 0, 0.25);
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.pl-footer-right {
+    justify-content: flex-end;
+}
+
+.pl-footer-spacer {
+    flex: 1;
+}
+
+.pl-btn {
+    height: 28px;
+    border-radius: 4px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+}
+
+.pl-btn-primary {
+    flex: 1;
+    background: #6e3b14;
+    border: 1px solid #a15c24;
+    color: #fff;
+}
+
+.pl-btn-primary:hover {
+    background: #874919;
+}
+
+.pl-btn-token {
+    padding: 0 7px;
+    background: #2b3a4a;
+    border: 1px solid #4c6782;
+    color: #e2edf8;
+    flex: 0 0 auto;
+}
+
+.pl-btn-token:hover {
+    background: #384c62;
+}
+
+.pl-btn-undo {
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+    background: #3a342e;
+    border: 1px solid #6e6459;
+    color: #e5dfd6;
+    flex: 0 0 auto;
+}
+
+.pl-btn-undo:hover {
+    background: #524940;
+}
+
+/* Reveal table (modernized Roll20 !pl execute table) */
+.pl-reveal-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+}
+
+.pl-reveal-table thead th {
+    background: #6e3b14;
+    color: #fff;
+    padding: 4px 6px;
+    text-align: left;
+}
+
+.pl-reveal-table tbody td {
+    padding: 4px 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.pl-reveal-poise {
+    font-weight: 700;
+    text-align: center;
+    width: 56px;
+}
+
+/* -------------------------------------------- */
+/*  Dialogs                                     */
+/* -------------------------------------------- */
+
+.pl-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pl-dialog-hint {
+    margin: 0;
+    font-size: 0.84rem;
+    color: #c9bfa9;
+}
+
+.pl-dialog-warn {
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: rgba(180, 90, 20, 0.25);
+    border: 1px solid #d97706;
+    color: #fde68a;
+    font-size: 0.84rem;
+}
+
+.pl-dialog-reqs {
+    font-size: 0.82rem;
+    color: #f0d39a;
+}
+
+/* -------------------------------------------- */
+/*  Blind Round Planning Window                 */
+/* -------------------------------------------- */
+
+.pl-planning-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+}
+
+.pl-planning-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 6px;
+    border-bottom: 2px solid var(--pl-earth);
+}
+
+.pl-planning-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pl-planning-row {
+    border: 1px solid var(--pl-border);
+    border-radius: 5px;
+    padding: 6px 8px;
+    background: var(--pl-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pl-planning-row.is-ready {
+    border-color: var(--pl-green-bright);
+}
+
+.pl-planning-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pl-planning-name {
+    font-weight: 700;
+    flex: 1;
+}
+
+.pl-planning-controls {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.pl-planning-controls select {
+    flex: 1;
+    min-width: 160px;
+}
+
+.pl-planning-controls input[type="text"] {
+    flex: 1;
+    min-width: 150px;
+}
+
+.pl-open-planning {
+    font-size: 0.78rem;
+    padding: 2px 8px;
+    height: 24px;
+    margin-left: 4px;
+}
+
+/* -------------------------------------------- */
+/*  Top-Right Effects Panel                     */
+/* -------------------------------------------- */
+
+#painted-lands-effects-panel {
+    pointer-events: auto;
+    margin-bottom: 8px;
+}
+
+.pl-effects-strip {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+    padding: 4px;
+}
+
+.pl-effect-icon {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-radius: 5px;
+    overflow: hidden;
+    border: 2px solid #8a7f72;
+    background: rgba(15, 14, 12, 0.85);
+    cursor: pointer;
+}
+
+.pl-effect-icon.pl-effect-buff {
+    border-color: #2e8442;
+}
+
+.pl-effect-icon.pl-effect-condition {
+    border-color: #b91c1c;
+}
+
+.pl-effect-icon img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.pl-effect-badge {
+    position: absolute;
+    right: 1px;
+    bottom: 1px;
+    padding: 0 3px;
+    border-radius: 3px;
+    font-size: 0.65rem;
+    font-weight: 800;
+    background: rgba(0, 0, 0, 0.82);
+    color: #fff;
+    line-height: 1.3;
+}

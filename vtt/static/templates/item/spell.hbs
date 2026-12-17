@@ -1,0 +1,80 @@
+<div class="pl-item-sheet">
+  <header class="pl-item-header">
+    <img class="pl-item-img" src="{{item.img}}" alt="{{item.name}}" data-action="editImage" data-edit="img" />
+    <div class="pl-item-title-block">
+      <input class="pl-item-name" type="text" name="name" value="{{item.name}}" placeholder="Spell Name" />
+      <span class="pl-muted">Spell</span>
+    </div>
+  </header>
+
+  <div class="pl-form-grid">
+    <label class="pl-field">
+      <span>School</span>
+      <select name="system.school">
+        {{#each magicSkills as |ms|}}
+        <option value="{{ms.key}}" {{#if (eq ../system.school ms.key)}}selected{{/if}}>{{ms.label}}</option>
+        {{/each}}
+      </select>
+    </label>
+    <label class="pl-field">
+      <span>Cast Time</span>
+      <input type="text" name="system.castTime" value="{{system.castTime}}" />
+    </label>
+  </div>
+
+  {{#if (eq system.school "spiritwresting")}}
+  <div class="pl-form-grid">
+    <label class="pl-field pl-field-wide">
+      <span>Spiritual Requirement</span>
+      <input type="text" name="system.spiritualRequirement" value="{{system.spiritualRequirement}}" />
+    </label>
+    <label class="pl-field pl-field-wide">
+      <span>Captured Spirit</span>
+      <input type="text" name="system.capturedSpirit" value="{{system.capturedSpirit}}" placeholder="e.g. Vengeful Bandit" />
+    </label>
+    <label class="pl-inline-check">
+      <input type="checkbox" name="system.charged" {{checked system.charged}} />
+      <span>Charged</span>
+    </label>
+    <label class="pl-inline-check">
+      <input type="checkbox" name="system.usedThisRest" {{checked system.usedThisRest}} />
+      <span>Used This Rest</span>
+    </label>
+  </div>
+  {{else}}
+  <div class="pl-form-grid">
+    <label class="pl-field pl-field-wide">
+      <span>Material Requirements</span>
+      <input type="text" name="system.materialRequirements" value="{{system.materialRequirements}}" />
+    </label>
+    <label class="pl-field pl-field-wide">
+      <span>Location Requirements</span>
+      <input type="text" name="system.locationRequirements" value="{{system.locationRequirements}}" />
+    </label>
+  </div>
+  {{/if}}
+
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h4>Effect Options</h4>
+      <button type="button" class="pl-btn-sm" data-action="addListLine" data-field="options">
+        <i class="fa-solid fa-plus"></i> Add
+      </button>
+    </div>
+    {{#each system.options as |opt idx|}}
+    <div class="pl-list-edit-row">
+      <input type="text" name="system.options.{{idx}}" value="{{opt}}" />
+      <button type="button" class="pl-icon-btn" data-action="removeListLine" data-field="options" data-index="{{idx}}">
+        <i class="fa-solid fa-trash"></i>
+      </button>
+    </div>
+    {{/each}}
+  </div>
+
+  <div class="pl-section">
+    <h4>Description</h4>
+    <prose-mirror name="system.description" value="{{system.description}}" toggled>
+      {{{enrichedDescription}}}
+    </prose-mirror>
+  </div>
+</div>

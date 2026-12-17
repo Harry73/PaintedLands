@@ -1,0 +1,465 @@
+import {
+    ARMOR_TIERS,
+    BASIC_ACTIONS,
+    COMBAT_LINES,
+    EQUIPMENT_SLOT_ORDER,
+    EQUIPMENT_SLOTS,
+    MAGIC_SKILL_KEYS,
+    MAGIC_SKILLS,
+    MAX_TOKENS,
+    SYSTEM_ID,
+    VAGABOND_SKILL_KEYS,
+    VAGABOND_SKILLS,
+    WEAPON_SKILL_KEYS,
+    WEAPON_SKILLS,
+    type EquipmentSlotKey,
+    type MagicSkillKey,
+    type VagabondSkillKey,
+    type WeaponSkillKey,
+} from "../config.ts";
+import { openBlindPlanning } from "../apps/blind-planning.ts";
+import type { CharacterModel } from "../data/actor.ts";
+import type { PaintedLandsEffectModel } from "../data/effect.ts";
+import type { EquipmentModel, MoveModel, SpellModel } from "../data/item.ts";
+import type { PaintedLandsActor } from "../documents/actor.ts";
+
+const { HandlebarsApplicationMixin } = foundry.applications.api;
+const { ActorSheetV2 } = foundry.applications.sheets;
+
+const TEMPLATES = `systems/${SYSTEM_ID}/templates/actor`;
+
+type ActionHandler = (this: PaintedLandsCharacterSheet, event: PointerEvent, target: HTMLElement) => void | Promise<void>;
+
+function summarizeMove(move: MoveModel): string {
+    const a = move.automation;
+    const parts: string[] = [];
+    if (a.damageFormula) parts.push(`${a.damageFormula}${a.nonlethal ? " nonlethal" : ""}`);
+    if (a.accuracyMod) parts.push(`${a.accuracyMod > 0 ? "+" : ""}${a.accuracyMod} hit`);
+    if (a.critRules.length) {
+        const minRoll = Math.min(...a.critRules.flatMap((c) => c.rolls));
+        parts.push(`Crit ${minRoll}+`);
+    }
+    if (a.gainAccuracyTokens) parts.push(`+${a.gainAccuracyTokens} Acc`);
+    if (a.gainArmorTokens) parts.push(`+${a.gainArmorTokens} Arm`);
+    if (a.tokenChoice) parts.push(`+${a.tokenChoice} Token`);
+    if (a.poiseDamage) parts.push(`−${a.poiseDamage} enemy Poise`);
+    if (a.bleedFormula) parts.push(`Bleed ${a.bleedFormula}`);
+    if (a.maneuver) parts.push(a.maneuver);
+    return parts.join(" · ");
+}
+
+export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
+    static override DEFAULT_OPTIONS = {
+        classes: [SYSTEM_ID, "actor", "character"],
+        position: { width: 820, height: 780 },
+        window: { resizable: true },
+        form: { submitOnChange: true },
+        actions: {
+            rollSkill: PaintedLandsCharacterSheet.#onRollSkill as ActionHandler,
+            useMove: PaintedLandsCharacterSheet.#onUseMove as ActionHandler,
+            useBasicAction: PaintedLandsCharacterSheet.#onUseBasicAction as ActionHandler,
+            castSpell: PaintedLandsCharacterSheet.#onCastSpell as ActionHandler,
+            chargeSpell: PaintedLandsCharacterSheet.#onChargeSpell as ActionHandler,
+            adjustToken: PaintedLandsCharacterSheet.#onAdjustToken as ActionHandler,
+            nudgePoise: PaintedLandsCharacterSheet.#onNudgePoise as ActionHandler,
+            takeRest: PaintedLandsCharacterSheet.#onTakeRest as ActionHandler,
+            openPlanning: PaintedLandsCharacterSheet.#onOpenPlanning as ActionHandler,
+            toggleEquipped: PaintedLandsCharacterSheet.#onToggleEquipped as ActionHandler,
+            toggleMoveDetails: PaintedLandsCharacterSheet.#onToggleMoveDetails as ActionHandler,
+            createItem: PaintedLandsCharacterSheet.#onCreateItem as ActionHandler,
+            editItem: PaintedLandsCharacterSheet.#onEditItem as ActionHandler,
+            deleteItem: PaintedLandsCharacterSheet.#onDeleteItem as ActionHandler,
+            openCompendium: PaintedLandsCharacterSheet.#onOpenCompendium as ActionHandler,
+            createEffect: PaintedLandsCharacterSheet.#onCreateEffect as ActionHandler,
+            editEffect: PaintedLandsCharacterSheet.#onEditEffect as ActionHandler,
+            deleteEffect: PaintedLandsCharacterSheet.#onDeleteEffect as ActionHandler,
+            toggleEffect: PaintedLandsCharacterSheet.#onToggleEffect as ActionHandler,
+            addTrait: PaintedLandsCharacterSheet.#onAddTrait as ActionHandler,
+            removeTrait: PaintedLandsCharacterSheet.#onRemoveTrait as ActionHandler,
+        },
+    };
+
+    static override PARTS = {
+        header: { template: `${TEMPLATES}/header.hbs` },
+        tabs: { template: "templates/generic/tab-navigation.hbs" },
+        actions: { template: `${TEMPLATES}/actions.hbs`, scrollable: [""] },
+        skills: { template: `${TEMPLATES}/skills.hbs`, scrollable: [""] },
+        moves: { template: `${TEMPLATES}/moves.hbs`, scrollable: [""] },
+        equipment: { template: `${TEMPLATES}/equipment.hbs`, scrollable: [""] },
+        effects: { template: `${TEMPLATES}/effects.hbs`, scrollable: [""] },
+        bio: { template: `${TEMPLATES}/bio.hbs`, scrollable: [""] },
+    };
+
+    static override TABS = {
+        primary: {
+            tabs: [
+                { id: "actions", label: "Actions" },
+                { id: "skills", label: "Skills" },
+                { id: "moves", label: "Moves & Spells" },
+                { id: "equipment", label: "Equipment" },
+                { id: "effects", label: "Effects" },
+                { id: "bio", label: "Bio" },
+            ],
+            initial: "actions",
+        },
+    };
+
+    get plActor(): PaintedLandsActor {
+        return this.document as unknown as PaintedLandsActor;
+    }
+
+    protected override async _prepareContext(options: never): Promise<never> {
+        const context = (await super._prepareContext(options)) as unknown as Record<string, unknown>;
+        const actor = this.plActor;
+        const sys = actor.plSystem;
+
+        const vagabondSkills = VAGABOND_SKILL_KEYS.map((key) => ({
+            key,
+            label: VAGABOND_SKILLS[key].label,
+            description: VAGABOND_SKILLS[key].description,
+            value: sys.skills.vagabond[key],
+        }));
+
+        const weaponSkills = WEAPON_SKILL_KEYS.map((key) => ({
+            key,
+            label: WEAPON_SKILLS[key].label,
+            value: sys.skills.weapon[key],
+        }));
+
+        const magicSkills = MAGIC_SKILL_KEYS.map((key) => ({
+            key,
+            label: MAGIC_SKILLS[key].label,
+            value: sys.skills.magic[key],
+        }));
+
+        // Moves grouped by weapon skill; equipped mainhand weapon's skill comes first.
+        const ownedMoves = [...actor.items]
+            .filter((i) => i.type === "move")
+            .map((item) => {
+                const ms = item.system as unknown as MoveModel;
+                const metPoise = ms.poiseRequirement <= 0 || sys.poise.value >= ms.poiseRequirement;
+                return {
+                    id: item.id!,
+                    name: item.name,
+                    img: item.img,
+                    weaponSkill: ms.weaponSkill as WeaponSkillKey,
+                    weaponLabel: WEAPON_SKILLS[ms.weaponSkill as WeaponSkillKey]?.label ?? ms.weaponSkill,
+                    order: ms.order,
+                    poiseRequirement: ms.poiseRequirement,
+                    poiseRequirementLabel: ms.poiseRequirementLabel,
+                    poiseCost: ms.poiseCost,
+                    poiseCostLabel: ms.poiseCostLabel,
+                    poisePositive: ms.poiseCost > 0,
+                    poiseNegative: ms.poiseCost < 0,
+                    metPoise,
+                    summary: summarizeMove(ms),
+                    additionalRequirements: ms.additionalRequirements,
+                    effects: ms.effects,
+                    description: ms.description,
+                };
+            })
+            .sort((a, b) => a.order - b.order);
+
+        const skillOrder = [...WEAPON_SKILL_KEYS].sort((a, b) => {
+            if (a === sys.mainhandWeapon) return -1;
+            if (b === sys.mainhandWeapon) return 1;
+            return WEAPON_SKILL_KEYS.indexOf(a) - WEAPON_SKILL_KEYS.indexOf(b);
+        });
+
+        const moveGroups = skillOrder
+            .map((key) => ({
+                key,
+                label: WEAPON_SKILLS[key].label,
+                isEquipped: key === sys.mainhandWeapon,
+                skillLevel: sys.skills.weapon[key],
+                moves: ownedMoves.filter((m) => m.weaponSkill === key),
+            }))
+            .filter((g) => g.moves.length > 0);
+
+        const ownedSpells = [...actor.items]
+            .filter((i) => i.type === "spell")
+            .map((item) => {
+                const ss = item.system as unknown as SpellModel;
+                return {
+                    id: item.id!,
+                    name: item.name,
+                    img: item.img,
+                    school: ss.school as MagicSkillKey,
+                    schoolLabel: MAGIC_SKILLS[ss.school as MagicSkillKey]?.label ?? ss.school,
+                    isSpiritwresting: ss.school === "spiritwresting",
+                    charged: ss.charged,
+                    capturedSpirit: ss.capturedSpirit,
+                    usedThisRest: ss.usedThisRest,
+                    castTime: ss.castTime,
+                    spiritualRequirement: ss.spiritualRequirement,
+                    options: ss.options,
+                    description: ss.description,
+                };
+            });
+
+        const spiritwrests = ownedSpells.filter((s) => s.isSpiritwresting);
+
+        // Equipment grouped by slot in canonical order, showing empty slots too.
+        const equipmentGroups = EQUIPMENT_SLOT_ORDER.map((slotKey) => {
+            const items = [...actor.items]
+                .filter((i) => i.type === "equipment" && (i.system as unknown as EquipmentModel).slot === slotKey)
+                .map((item) => {
+                    const eq = item.system as unknown as EquipmentModel;
+                    const mods: string[] = [];
+                    if (eq.weaponCategory) mods.push(WEAPON_SKILLS[eq.weaponCategory as WeaponSkillKey]?.label ?? eq.weaponCategory);
+                    if (eq.isShield) mods.push("Shield");
+                    if (eq.armorTier) mods.push(ARMOR_TIERS[eq.armorTier as keyof typeof ARMOR_TIERS]?.label ?? eq.armorTier);
+                    if (eq.acMod) mods.push(`${eq.acMod > 0 ? "+" : ""}${eq.acMod} AC`);
+                    if (eq.damageReduction) mods.push(`DR ${eq.damageReduction}`);
+                    if (eq.combatStartPoiseMod) mods.push(`${eq.combatStartPoiseMod > 0 ? "+" : ""}${eq.combatStartPoiseMod} Start Poise`);
+                    if (eq.attackMod) mods.push(`${eq.attackMod > 0 ? "+" : ""}${eq.attackMod} Hit`);
+                    if (eq.damageMod) mods.push(`${eq.damageMod > 0 ? "+" : ""}${eq.damageMod} Dmg`);
+                    if (eq.damageDiceMod) mods.push(`${eq.damageDiceMod > 0 ? "+" : ""}${eq.damageDiceMod}D`);
+                    return {
+                        id: item.id!,
+                        name: item.name,
+                        img: item.img,
+                        equipped: eq.equipped,
+                        quantity: eq.quantity,
+                        mods: mods.join(" · "),
+                    };
+                });
+            return {
+                slot: slotKey,
+                label: EQUIPMENT_SLOTS[slotKey].label,
+                equippable: EQUIPMENT_SLOTS[slotKey].maxEquipped > 0,
+                items,
+            };
+        });
+
+        // Effects: split direct actor effects vs equipment-transferred effects.
+        const actorEffects: unknown[] = [];
+        const equipmentEffects: unknown[] = [];
+        for (const eff of actor.allApplicableEffects()) {
+            const parent = eff.parent as Item.Implementation | null;
+            const es = eff.system as unknown as PaintedLandsEffectModel;
+            const row = {
+                id: eff.id!,
+                uuid: eff.uuid,
+                name: eff.name,
+                img: eff.img,
+                disabled: eff.disabled,
+                category: es.category || "other",
+                bleedFormula: es.bleedFormula,
+                endsWithCombat: es.endsWithCombat,
+                summary: es.summary,
+                sourceName: parent && (parent as unknown) !== actor ? parent.name : "",
+                fromEquipment: parent?.documentName === "Item" && parent.type === "equipment",
+            };
+            if (row.fromEquipment) equipmentEffects.push(row);
+            else actorEffects.push(row);
+        }
+
+        const { TextEditor } = foundry.applications.ux;
+        const enrichedPhysical = await TextEditor.enrichHTML(sys.details.physicalFeatures ?? "");
+        const enrichedBio = await TextEditor.enrichHTML(sys.details.biography ?? "");
+
+        return {
+            ...context,
+            actor,
+            system: sys,
+            hasPreCombat: sys.poise.preCombat !== null && sys.poise.preCombat !== undefined,
+            editable: this.isEditable,
+            maxTokens: MAX_TOKENS,
+            canAddToken: sys.totalTokens < MAX_TOKENS,
+            hasCombat: Boolean(game.combat),
+            armorTiers: Object.entries(ARMOR_TIERS).map(([key, v]) => ({ key, label: `${v.label} (AC ${v.ac})` })),
+            combatLines: Object.entries(COMBAT_LINES).map(([key, label]) => ({ key, label })),
+            effectiveArmorLabel: ARMOR_TIERS[sys.effectiveArmorTier]?.label ?? "No Armor",
+            vagabondSkills,
+            weaponSkills,
+            magicSkills,
+            moveGroups,
+            ownedMoves,
+            ownedSpells,
+            spiritwrests,
+            basicActions: BASIC_ACTIONS,
+            equipmentGroups,
+            actorEffects,
+            equipmentEffects,
+            traits: sys.details.traits,
+            enrichedPhysical,
+            enrichedBio,
+        } as never;
+    }
+
+    protected override async _preparePartContext(partId: string, context: never, options: never): Promise<never> {
+        const partContext = (await super._preparePartContext(partId, context, options)) as unknown as Record<string, unknown>;
+        const tabs = partContext.tabs as Record<string, unknown> | undefined;
+        if (tabs && partId in tabs) partContext.tab = tabs[partId];
+        return partContext as never;
+    }
+
+    protected override async _onDropItem(event: DragEvent, item: Item.Implementation): Promise<Item.Implementation | null> {
+        const actor = this.plActor;
+        if ((item.parent as unknown) === actor) return super._onDropItem(event, item);
+
+        if (item.type === "move") {
+            const skill = (item.system as unknown as MoveModel).weaponSkill;
+            const dup = actor.items.some(
+                (i) => i.type === "move" && i.name === item.name && (i.system as unknown as MoveModel).weaponSkill === skill,
+            );
+            if (dup) {
+                ui.notifications?.info(`${actor.name} already has the move "${item.name}".`);
+                return null;
+            }
+        }
+        if (item.type === "spell") {
+            const school = (item.system as unknown as SpellModel).school;
+            const dup = actor.items.some(
+                (i) => i.type === "spell" && i.name === item.name && (i.system as unknown as SpellModel).school === school,
+            );
+            if (dup) {
+                ui.notifications?.info(`${actor.name} already knows the spell "${item.name}".`);
+                return null;
+            }
+        }
+        return super._onDropItem(event, item);
+    }
+
+    /* -------------------------------------------- */
+    /*  Actions                                     */
+    /* -------------------------------------------- */
+
+    static async #onRollSkill(this: PaintedLandsCharacterSheet, event: PointerEvent, target: HTMLElement): Promise<void> {
+        const key = target.dataset.skill as VagabondSkillKey | undefined;
+        if (!key) return;
+        await this.plActor.rollVagabondSkill(key, { skipDialog: event.shiftKey });
+    }
+
+    static async #onUseMove(this: PaintedLandsCharacterSheet, event: PointerEvent, target: HTMLElement): Promise<void> {
+        const id = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId ?? target.dataset.itemId;
+        const item = id ? this.plActor.items.get(id) : null;
+        if (!item) return;
+        await this.plActor.useMove(item as Item.Implementation, { skipDialog: event.shiftKey });
+    }
+
+    static async #onUseBasicAction(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const actionId = target.dataset.actionId;
+        if (!actionId) return;
+        await this.plActor.useBasicAction(actionId);
+    }
+
+    static async #onCastSpell(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const id = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId ?? target.dataset.itemId;
+        const item = id ? this.plActor.items.get(id) : null;
+        if (!item) return;
+        await this.plActor.castSpell(item as Item.Implementation);
+    }
+
+    static async #onChargeSpell(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const id = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId ?? target.dataset.itemId;
+        const item = id ? this.plActor.items.get(id) : null;
+        if (!item) return;
+        await this.plActor.chargeSpell(item as Item.Implementation);
+    }
+
+    static async #onAdjustToken(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const kind = target.dataset.tokenKind;
+        const delta = Number.parseInt(target.dataset.delta ?? "0", 10) || 0;
+        if (kind === "accuracy") await this.plActor.adjustTokens(delta, 0);
+        else if (kind === "armor") await this.plActor.adjustTokens(0, delta);
+    }
+
+    static async #onNudgePoise(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const delta = Number.parseInt(target.dataset.delta ?? "0", 10) || 0;
+        const cur = this.plActor.plSystem.poise.value;
+        await this.plActor.update({ "system.poise.value": cur + delta } as never);
+    }
+
+    static async #onTakeRest(this: PaintedLandsCharacterSheet): Promise<void> {
+        await this.plActor.takeRest();
+    }
+
+    static #onOpenPlanning(this: PaintedLandsCharacterSheet): void {
+        openBlindPlanning();
+    }
+
+    static async #onToggleEquipped(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const id = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
+        const item = id ? this.plActor.items.get(id) : null;
+        if (!item) return;
+        await this.plActor.toggleEquipment(item as Item.Implementation);
+    }
+
+    static #onToggleMoveDetails(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): void {
+        const row = target.closest<HTMLElement>(".pl-move-row");
+        const details = row?.querySelector<HTMLElement>(".pl-move-expand");
+        if (details) details.hidden = !details.hidden;
+    }
+
+    static async #onCreateItem(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const type = target.dataset.type ?? "equipment";
+        const slot = target.dataset.slot as EquipmentSlotKey | undefined;
+        const name = type === "move" ? "New Move" : type === "spell" ? "New Spell" : "New Equipment";
+        const system: Record<string, unknown> = slot ? { slot } : {};
+        const created = (await this.plActor.createEmbeddedDocuments("Item", [{ name, type, system }] as never)) as Item.Implementation[];
+        void created[0]?.sheet?.render(true);
+    }
+
+    static #onEditItem(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): void {
+        const id = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
+        const item = id ? this.plActor.items.get(id) : null;
+        void item?.sheet?.render(true);
+    }
+
+    static async #onDeleteItem(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const id = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId;
+        if (!id) return;
+        await this.plActor.deleteEmbeddedDocuments("Item", [id] as never);
+    }
+
+    static #onOpenCompendium(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): void {
+        const packName = target.dataset.pack;
+        if (!packName) return;
+        const pack = game.packs?.get(`${SYSTEM_ID}.${packName}`);
+        void pack?.render(true);
+    }
+
+    static async #onCreateEffect(this: PaintedLandsCharacterSheet): Promise<void> {
+        const created = (await this.plActor.createEmbeddedDocuments("ActiveEffect", [
+            {
+                name: "New Effect",
+                img: "icons/svg/aura.svg",
+                system: { category: "buff", endsWithCombat: false, bleedFormula: "", summary: "" },
+            },
+        ] as never)) as ActiveEffect.Implementation[];
+        void created[0]?.sheet?.render(true);
+    }
+
+    static #onEditEffect(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): void {
+        const uuid = target.closest<HTMLElement>("[data-effect-uuid]")?.dataset.effectUuid;
+        const effect = uuid ? (fromUuidSync(uuid) as ActiveEffect.Implementation | null) : null;
+        void effect?.sheet?.render(true);
+    }
+
+    static async #onDeleteEffect(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const id = target.closest<HTMLElement>("[data-effect-id]")?.dataset.effectId;
+        if (!id) return;
+        await this.plActor.deleteEmbeddedDocuments("ActiveEffect", [id] as never);
+    }
+
+    static async #onToggleEffect(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const uuid = target.closest<HTMLElement>("[data-effect-uuid]")?.dataset.effectUuid;
+        const effect = uuid ? (fromUuidSync(uuid) as ActiveEffect.Implementation | null) : null;
+        if (!effect) return;
+        await effect.update({ disabled: !effect.disabled } as never);
+    }
+
+    static async #onAddTrait(this: PaintedLandsCharacterSheet): Promise<void> {
+        const traits = [...this.plActor.plSystem.details.traits, { text: "", landRelated: false }];
+        await this.plActor.update({ "system.details.traits": traits } as never);
+    }
+
+    static async #onRemoveTrait(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
+        const index = Number.parseInt(target.dataset.index ?? "-1", 10);
+        if (index < 0) return;
+        const traits = this.plActor.plSystem.details.traits.filter((_, i) => i !== index);
+        await this.plActor.update({ "system.details.traits": traits } as never);
+    }
+}

@@ -1,0 +1,109 @@
+{
+  "id": "painted-lands",
+  "title": "The Painted Lands",
+  "description": "The Painted Lands 2d6 tabletop RPG with the Poise Combat System.",
+  "version": "0.1.0",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14.370"
+  },
+  "authors": [
+    {
+      "name": "Ian Patel"
+    }
+  ],
+  "esmodules": [
+    "painted-lands.mjs"
+  ],
+  "styles": [
+    "styles/painted-lands.css"
+  ],
+  "languages": [
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    }
+  ],
+  "documentTypes": {
+    "Actor": {
+      "character": {
+        "htmlFields": [
+          "details.biography",
+          "details.physicalFeatures"
+        ]
+      }
+    },
+    "Item": {
+      "move": {
+        "htmlFields": [
+          "description"
+        ]
+      },
+      "equipment": {
+        "htmlFields": [
+          "description"
+        ]
+      },
+      "spell": {
+        "htmlFields": [
+          "description"
+        ]
+      }
+    }
+  },
+  "packs": [
+    {
+      "name": "moves",
+      "label": "Weapon Moves",
+      "path": "packs/moves",
+      "type": "Item",
+      "system": "painted-lands",
+      "ownership": {
+        "PLAYER": "OBSERVER",
+        "ASSISTANT": "OWNER"
+      }
+    },
+    {
+      "name": "spells",
+      "label": "Spells",
+      "path": "packs/spells",
+      "type": "Item",
+      "system": "painted-lands",
+      "ownership": {
+        "PLAYER": "OBSERVER",
+        "ASSISTANT": "OWNER"
+      }
+    },
+    {
+      "name": "equipment",
+      "label": "Sample Equipment",
+      "path": "packs/equipment",
+      "type": "Item",
+      "system": "painted-lands",
+      "ownership": {
+        "PLAYER": "OBSERVER",
+        "ASSISTANT": "OWNER"
+      }
+    }
+  ],
+  "packFolders": [
+    {
+      "name": "The Painted Lands",
+      "sorting": "m",
+      "color": "#5c3415",
+      "packs": [
+        "moves",
+        "spells",
+        "equipment"
+      ]
+    }
+  ],
+  "grid": {
+    "distance": 5,
+    "units": "ft"
+  },
+  "primaryTokenAttribute": "health",
+  "secondaryTokenAttribute": "poise",
+  "socket": true
+}

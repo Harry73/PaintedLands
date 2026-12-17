@@ -1,0 +1,15 @@
+<div class="pl-effects-strip">
+  {{#each effects as |eff|}}
+  <button
+    type="button"
+    class="pl-effect-icon pl-effect-{{eff.category}}"
+    data-action="effect"
+    data-uuid="{{eff.uuid}}"
+    data-tooltip="{{eff.tooltip}}"
+    data-tooltip-direction="LEFT"
+  >
+    <img src="{{eff.img}}" alt="{{eff.name}}" />
+    {{#if eff.badge}}<span class="pl-effect-badge">{{eff.badge}}</span>{{/if}}
+  </button>
+  {{/each}}
+</div>

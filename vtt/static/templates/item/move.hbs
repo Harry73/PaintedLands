@@ -1,0 +1,73 @@
+<div class="pl-item-sheet">
+  <header class="pl-item-header">
+    <img class="pl-item-img" src="{{item.img}}" alt="{{item.name}}" data-action="editImage" data-edit="img" />
+    <div class="pl-item-title-block">
+      <input class="pl-item-name" type="text" name="name" value="{{item.name}}" placeholder="Move Name" />
+      <span class="pl-muted">Weapon Move</span>
+    </div>
+  </header>
+
+  <div class="pl-form-grid">
+    <label class="pl-field">
+      <span>Weapon Skill</span>
+      <select name="system.weaponSkill">
+        {{#each weaponSkills as |ws|}}
+        <option value="{{ws.key}}" {{#if (eq ../system.weaponSkill ws.key)}}selected{{/if}}>{{ws.label}}</option>
+        {{/each}}
+      </select>
+    </label>
+    <label class="pl-field">
+      <span>Order (1–50)</span>
+      <input type="number" name="system.order" value="{{system.order}}" min="1" max="50" />
+    </label>
+    <label class="pl-field">
+      <span>Poise Requirement</span>
+      <input type="number" name="system.poiseRequirement" value="{{system.poiseRequirement}}" min="0" />
+    </label>
+    <label class="pl-field">
+      <span>Poise Cost / Gain</span>
+      <input type="number" name="system.poiseCost" value="{{system.poiseCost}}" />
+    </label>
+  </div>
+
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h4>Additional Requirements</h4>
+      <button type="button" class="pl-btn-sm" data-action="addListLine" data-field="additionalRequirements">
+        <i class="fa-solid fa-plus"></i> Add
+      </button>
+    </div>
+    {{#each system.additionalRequirements as |req idx|}}
+    <div class="pl-list-edit-row">
+      <input type="text" name="system.additionalRequirements.{{idx}}" value="{{req}}" />
+      <button type="button" class="pl-icon-btn" data-action="removeListLine" data-field="additionalRequirements" data-index="{{idx}}">
+        <i class="fa-solid fa-trash"></i>
+      </button>
+    </div>
+    {{/each}}
+  </div>
+
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h4>Effects <small class="pl-muted">(parsed into roll/crit/token automation)</small></h4>
+      <button type="button" class="pl-btn-sm" data-action="addListLine" data-field="effects">
+        <i class="fa-solid fa-plus"></i> Add
+      </button>
+    </div>
+    {{#each system.effects as |eff idx|}}
+    <div class="pl-list-edit-row">
+      <input type="text" name="system.effects.{{idx}}" value="{{eff}}" />
+      <button type="button" class="pl-icon-btn" data-action="removeListLine" data-field="effects" data-index="{{idx}}">
+        <i class="fa-solid fa-trash"></i>
+      </button>
+    </div>
+    {{/each}}
+  </div>
+
+  <div class="pl-section">
+    <h4>Description</h4>
+    <prose-mirror name="system.description" value="{{system.description}}" toggled>
+      {{{enrichedDescription}}}
+    </prose-mirror>
+  </div>
+</div>

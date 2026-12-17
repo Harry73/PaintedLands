@@ -1,0 +1,54 @@
+<section class="tab pl-tab pl-effects-tab {{tab.cssClass}}" data-group="primary" data-tab="effects">
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h3>Active Effects</h3>
+      <button type="button" class="pl-btn-sm" data-action="createEffect">
+        <i class="fa-solid fa-plus"></i> Add Effect
+      </button>
+    </div>
+    <p class="pl-hint">
+      Useful Active Effect attribute keys: <code>system.bonuses.ac</code>, <code>system.bonuses.damageReduction</code>,
+      <code>system.bonuses.combatStartPoise</code>, <code>system.bonuses.attack</code>,
+      <code>system.bonuses.damageFlat</code>, <code>system.bonuses.damageDice</code>.
+    </p>
+    {{#if actorEffects.length}}
+    <div class="pl-effect-list">
+      {{#each actorEffects as |eff|}}
+      <div class="pl-effect-row {{#if eff.disabled}}is-disabled{{/if}}" data-effect-id="{{eff.id}}" data-effect-uuid="{{eff.uuid}}">
+        <img class="pl-row-icon" src="{{eff.img}}" alt="" />
+        <a class="pl-equip-name" data-action="editEffect">{{eff.name}}</a>
+        <span class="pl-equip-mods">
+          {{#if eff.bleedFormula}}Bleed {{eff.bleedFormula}} · {{/if}}
+          {{#if eff.endsWithCombat}}Ends with combat · {{/if}}
+          {{eff.summary}}
+        </span>
+        <div class="pl-row-actions">
+          <button type="button" class="pl-icon-btn" data-action="toggleEffect" title="{{#if eff.disabled}}Enable{{else}}Disable{{/if}}">
+            <i class="fa-solid {{#if eff.disabled}}fa-toggle-off{{else}}fa-toggle-on{{/if}}"></i>
+          </button>
+          <button type="button" class="pl-icon-btn" data-action="editEffect" title="Edit"><i class="fa-solid fa-pen"></i></button>
+          <button type="button" class="pl-icon-btn" data-action="deleteEffect" title="Delete"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      </div>
+      {{/each}}
+    </div>
+    {{else}}
+    <p class="pl-empty">No active effects on this character.</p>
+    {{/if}}
+  </div>
+
+  {{#if equipmentEffects.length}}
+  <details class="pl-section pl-details-box">
+    <summary>Equipment Effects ({{equipmentEffects.length}})</summary>
+    <div class="pl-effect-list">
+      {{#each equipmentEffects as |eff|}}
+      <div class="pl-effect-row {{#if eff.disabled}}is-disabled{{/if}}" data-effect-uuid="{{eff.uuid}}">
+        <img class="pl-row-icon" src="{{eff.img}}" alt="" />
+        <a class="pl-equip-name" data-action="editEffect">{{eff.name}}</a>
+        <span class="pl-equip-mods">from {{eff.sourceName}}</span>
+      </div>
+      {{/each}}
+    </div>
+  </details>
+  {{/if}}
+</section>

@@ -1,0 +1,42 @@
+<section class="tab pl-tab pl-bio-tab {{tab.cssClass}}" data-group="primary" data-tab="bio">
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h3>Personality Traits <small class="pl-muted">(at least 2, including ≥1 tied to the land)</small></h3>
+      <button type="button" class="pl-btn-sm" data-action="addTrait">
+        <i class="fa-solid fa-plus"></i> Add Trait
+      </button>
+    </div>
+    {{#if traits.length}}
+    <div class="pl-trait-list">
+      {{#each traits as |tr idx|}}
+      <div class="pl-trait-row">
+        <input type="text" name="system.details.traits.{{idx}}.text" value="{{tr.text}}" placeholder="Personality trait..." />
+        <label class="pl-inline-check" title="Related to the character's relationship to the land">
+          <input type="checkbox" name="system.details.traits.{{idx}}.landRelated" {{checked tr.landRelated}} />
+          <span>Land</span>
+        </label>
+        <button type="button" class="pl-icon-btn" data-action="removeTrait" data-index="{{idx}}" title="Remove trait">
+          <i class="fa-solid fa-trash"></i>
+        </button>
+      </div>
+      {{/each}}
+    </div>
+    {{else}}
+    <p class="pl-empty">No personality traits yet. Traits shift whenever a Vagabond dies and is reborn from the earth.</p>
+    {{/if}}
+  </div>
+
+  <div class="pl-section">
+    <h3>Physical Features</h3>
+    <prose-mirror name="system.details.physicalFeatures" value="{{system.details.physicalFeatures}}" toggled>
+      {{{enrichedPhysical}}}
+    </prose-mirror>
+  </div>
+
+  <div class="pl-section">
+    <h3>Biography &amp; Notes</h3>
+    <prose-mirror name="system.details.biography" value="{{system.details.biography}}" toggled>
+      {{{enrichedBio}}}
+    </prose-mirror>
+  </div>
+</section>

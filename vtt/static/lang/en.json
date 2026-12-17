@@ -1,0 +1,63 @@
+{
+  "TYPES": {
+    "Actor": {
+      "character": "Character"
+    },
+    "Item": {
+      "move": "Weapon Move",
+      "equipment": "Equipment",
+      "spell": "Spell"
+    }
+  },
+  "PL": {
+    "SystemName": "The Painted Lands",
+    "Health": "Health",
+    "Poise": "Poise",
+    "AC": "Armor Class",
+    "Tokens": "Tokens",
+    "AccuracyToken": "Accuracy Token",
+    "ArmorToken": "Armor Token",
+    "Mounted": "Mounted",
+    "Position": "Position",
+    "Rest": "Rest (6h)",
+    "Advantage": "Advantage",
+    "Neutral": "Neutral",
+    "Disadvantage": "Disadvantage",
+    "Skill": {
+      "vigor": "Vigor",
+      "finesse": "Finesse",
+      "intellect": "Intellect",
+      "judgment": "Judgment",
+      "allure": "Allure",
+      "edge": "Edge",
+      "longblades": "Longblades",
+      "axes": "Axes",
+      "blunt": "Blunt Weapons",
+      "polearms": "Polearms",
+      "ranged": "Ranged Weapons",
+      "shortblades": "Shortblades",
+      "earthcalling": "Earthcalling",
+      "spiritwresting": "Spiritwresting"
+    },
+    "ArmorTier": {
+      "none": "No Armor (AC 6)",
+      "light": "Light Armor (AC 7)",
+      "heavy": "Heavy Armor (AC 8)"
+    },
+    "Slot": {
+      "mainhand": "Mainhand",
+      "offhand": "Offhand",
+      "armor": "Armor",
+      "mount": "Mount",
+      "ammunition": "Ammunition",
+      "consumable": "Consumable",
+      "other": "Other"
+    },
+    "Line": {
+      "frontline": "Frontline",
+      "midline": "Midline",
+      "backline": "Backline",
+      "special": "Special Position"
+    }
+  }
+}

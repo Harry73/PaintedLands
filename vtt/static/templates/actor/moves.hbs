@@ -1,0 +1,99 @@
+<section class="tab pl-tab pl-moves-tab {{tab.cssClass}}" data-group="primary" data-tab="moves">
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h3>Owned Weapon Moves ({{ownedMoves.length}})</h3>
+      <div class="pl-row-actions">
+        <button type="button" class="pl-btn-sm" data-action="openCompendium" data-pack="moves">
+          <i class="fa-solid fa-book-open"></i> Browse Moves
+        </button>
+        <button type="button" class="pl-btn-sm" data-action="createItem" data-type="move">
+          <i class="fa-solid fa-plus"></i> Custom Move
+        </button>
+      </div>
+    </div>
+    {{#if ownedMoves.length}}
+    <table class="pl-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Move</th>
+          <th>Weapon</th>
+          <th>Req</th>
+          <th>Poise</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each ownedMoves as |m|}}
+        <tr data-item-id="{{m.id}}">
+          <td>{{m.order}}</td>
+          <td><a data-action="editItem">{{m.name}}</a></td>
+          <td>{{m.weaponLabel}}</td>
+          <td>{{m.poiseRequirementLabel}}</td>
+          <td>{{m.poiseCostLabel}}</td>
+          <td class="pl-table-actions">
+            <button type="button" class="pl-icon-btn" data-action="useMove" title="Use"><i class="fa-solid fa-play"></i></button>
+            <button type="button" class="pl-icon-btn" data-action="editItem" title="Edit"><i class="fa-solid fa-pen"></i></button>
+            <button type="button" class="pl-icon-btn" data-action="deleteItem" title="Delete"><i class="fa-solid fa-trash"></i></button>
+          </td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+    {{else}}
+    <p class="pl-empty">Drag moves from the Weapon Moves compendium to add them here.</p>
+    {{/if}}
+  </div>
+
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h3>Spells ({{ownedSpells.length}})</h3>
+      <div class="pl-row-actions">
+        <button type="button" class="pl-btn-sm" data-action="openCompendium" data-pack="spells">
+          <i class="fa-solid fa-book-open"></i> Browse Spells
+        </button>
+        <button type="button" class="pl-btn-sm" data-action="createItem" data-type="spell">
+          <i class="fa-solid fa-plus"></i> Custom Spell
+        </button>
+      </div>
+    </div>
+    {{#if ownedSpells.length}}
+    <table class="pl-table">
+      <thead>
+        <tr>
+          <th>Spell</th>
+          <th>School</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each ownedSpells as |sp|}}
+        <tr data-item-id="{{sp.id}}">
+          <td><a data-action="editItem">{{sp.name}}</a></td>
+          <td>{{sp.schoolLabel}}</td>
+          <td>
+            {{#if sp.isSpiritwresting}}
+              {{#if sp.charged}}Charged{{#if sp.capturedSpirit}} ({{sp.capturedSpirit}}){{/if}}{{else}}Uncharged{{/if}}
+              {{#if sp.usedThisRest}} · Used{{/if}}
+            {{else}}
+              Ritual ({{sp.castTime}})
+            {{/if}}
+          </td>
+          <td class="pl-table-actions">
+            {{#if sp.isSpiritwresting}}
+            <button type="button" class="pl-icon-btn" data-action="chargeSpell" title="Charge Spirit"><i class="fa-solid fa-ghost"></i></button>
+            {{/if}}
+            <button type="button" class="pl-icon-btn" data-action="castSpell" title="Cast"><i class="fa-solid fa-sparkles"></i></button>
+            <button type="button" class="pl-icon-btn" data-action="editItem" title="Edit"><i class="fa-solid fa-pen"></i></button>
+            <button type="button" class="pl-icon-btn" data-action="deleteItem" title="Delete"><i class="fa-solid fa-trash"></i></button>
+          </td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+    {{else}}
+    <p class="pl-empty">Drag Earthcalling or Spiritwresting spells from the Spells compendium.</p>
+    {{/if}}
+  </div>
+</section>

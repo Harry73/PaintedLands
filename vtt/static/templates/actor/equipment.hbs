@@ -1,0 +1,54 @@
+<section class="tab pl-tab pl-equipment-tab {{tab.cssClass}}" data-group="primary" data-tab="equipment">
+  <div class="pl-section-head">
+    <label class="pl-inline-field">
+      <span>Base Armor (when no armor item equipped)</span>
+      <select name="system.armorTier">
+        {{#each armorTiers as |tier|}}
+        <option value="{{tier.key}}" {{#if (eq ../system.armorTier tier.key)}}selected{{/if}}>{{tier.label}}</option>
+        {{/each}}
+      </select>
+    </label>
+    <div class="pl-row-actions">
+      <button type="button" class="pl-btn-sm" data-action="openCompendium" data-pack="equipment">
+        <i class="fa-solid fa-shield"></i> Sample Gear
+      </button>
+      <button type="button" class="pl-btn-sm" data-action="createItem" data-type="equipment">
+        <i class="fa-solid fa-plus"></i> Add Item
+      </button>
+    </div>
+  </div>
+
+  {{#each equipmentGroups as |group|}}
+  <div class="pl-slot-section">
+    <div class="pl-slot-head">
+      <h4>{{group.label}}</h4>
+      <button type="button" class="pl-icon-btn" data-action="createItem" data-type="equipment" data-slot="{{group.slot}}" title="Add {{group.label}} item">
+        <i class="fa-solid fa-plus"></i>
+      </button>
+    </div>
+    {{#if group.items.length}}
+      {{#each group.items as |it|}}
+      <div class="pl-equip-row" data-item-id="{{it.id}}">
+        {{#if group.equippable}}
+        <button type="button" class="pl-equip-toggle {{#if it.equipped}}is-equipped{{/if}}" data-action="toggleEquipped" title="{{#if it.equipped}}Equipped (click to unequip){{else}}Unequipped (click to equip){{/if}}">
+          {{#if it.equipped}}<i class="fa-solid fa-check"></i>{{/if}}
+        </button>
+        {{else}}
+        <span class="pl-equip-spacer"></span>
+        {{/if}}
+        <img class="pl-row-icon" src="{{it.img}}" alt="" />
+        <a class="pl-equip-name" data-action="editItem">{{it.name}}</a>
+        <span class="pl-equip-mods">{{it.mods}}</span>
+        {{#if (gt it.quantity 1)}}<span class="pl-badge">×{{it.quantity}}</span>{{/if}}
+        <div class="pl-row-actions">
+          <button type="button" class="pl-icon-btn" data-action="editItem" title="Edit"><i class="fa-solid fa-pen"></i></button>
+          <button type="button" class="pl-icon-btn" data-action="deleteItem" title="Delete"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      </div>
+      {{/each}}
+    {{else}}
+      <div class="pl-slot-empty">Empty</div>
+    {{/if}}
+  </div>
+  {{/each}}
+</section>

@@ -1,0 +1,81 @@
+<header class="pl-sheet-header">
+  <img class="pl-portrait" src="{{actor.img}}" alt="{{actor.name}}" data-action="editImage" data-edit="img" />
+  <div class="pl-header-main">
+    <div class="pl-header-top">
+      <input class="pl-actor-name" name="name" type="text" value="{{actor.name}}" placeholder="Character Name" />
+      <div class="pl-header-controls">
+        <button type="button" class="pl-btn-sm" data-action="takeRest" title="6-hour rest on bare earth: resets Poise to 50 and releases held spirits">
+          <i class="fa-solid fa-campground"></i> Rest
+        </button>
+        <button type="button" class="pl-btn-sm" data-action="openPlanning" title="Open Blind Round Planning">
+          <i class="fa-solid fa-eye-slash"></i> Plan Round
+        </button>
+      </div>
+    </div>
+
+    <div class="pl-vitals-bar">
+      <div class="pl-vital pl-vital-health">
+        <span class="pl-vital-label">Health</span>
+        <div class="pl-vital-inputs">
+          <input type="number" name="system.health.value" value="{{system.health.value}}" min="0" />
+          <span class="pl-slash">/</span>
+          <input type="number" name="system.health.max" value="{{system.health.max}}" min="1" />
+        </div>
+      </div>
+
+      <div class="pl-vital pl-vital-poise">
+        <span class="pl-vital-label">
+          Poise{{#if hasPreCombat}} <small title="Pre-combat Poise">(pre: {{system.poise.preCombat}})</small>{{/if}}
+        </span>
+        <div class="pl-vital-inputs">
+          <button type="button" class="pl-nudge" data-action="nudgePoise" data-delta="-5" title="-5 Poise">−5</button>
+          <input type="number" name="system.poise.value" value="{{system.poise.value}}" />
+          <button type="button" class="pl-nudge" data-action="nudgePoise" data-delta="5" title="+5 Poise">+5</button>
+        </div>
+      </div>
+
+      <div class="pl-vital pl-vital-ac" data-tooltip="Base: {{effectiveArmorLabel}}&#10;Total AC: {{system.ac}}{{#if system.damageReduction}}&#10;Hit DR: −{{system.damageReduction}} damage{{/if}}">
+        <span class="pl-vital-label">AC{{#if system.damageReduction}} · DR {{system.damageReduction}}{{/if}}</span>
+        <span class="pl-ac-value">{{system.ac}}</span>
+      </div>
+
+      <div class="pl-vital pl-vital-tokens" data-tooltip="Hold up to {{maxTokens}} tokens total (any mix). Lost at end of combat.">
+        <span class="pl-vital-label">Tokens ({{system.totalTokens}}/{{maxTokens}})</span>
+        <div class="pl-token-controls">
+          <span class="pl-token-pill">
+            <span class="pl-token-name">Acc</span>
+            <button type="button" class="pl-nudge" data-action="adjustToken" data-token-kind="accuracy" data-delta="-1" {{#if (eq system.tokens.accuracy 0)}}disabled{{/if}}>−</button>
+            <strong>{{system.tokens.accuracy}}</strong>
+            <button type="button" class="pl-nudge" data-action="adjustToken" data-token-kind="accuracy" data-delta="1" {{#unless canAddToken}}disabled{{/unless}}>+</button>
+          </span>
+          <span class="pl-token-pill">
+            <span class="pl-token-name">Arm</span>
+            <button type="button" class="pl-nudge" data-action="adjustToken" data-token-kind="armor" data-delta="-1" {{#if (eq system.tokens.armor 0)}}disabled{{/if}}>−</button>
+            <strong>{{system.tokens.armor}}</strong>
+            <button type="button" class="pl-nudge" data-action="adjustToken" data-token-kind="armor" data-delta="1" {{#unless canAddToken}}disabled{{/unless}}>+</button>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="pl-status-strip">
+      <label class="pl-inline-field">
+        <span>Position</span>
+        <select name="system.position">
+          {{#each combatLines as |line|}}
+          <option value="{{line.key}}" {{#if (eq ../system.position line.key)}}selected{{/if}}>{{line.label}}</option>
+          {{/each}}
+        </select>
+      </label>
+      {{#if (eq system.position "special")}}
+      <input class="pl-special-pos" type="text" name="system.specialPosition" value="{{system.specialPosition}}" placeholder="Special position (e.g. Behind rock, In water)" />
+      {{/if}}
+      <label class="pl-inline-check">
+        <input type="checkbox" name="system.mounted" {{checked system.mounted}} />
+        <span>Mounted{{#if system.effectiveMounted}}{{#unless system.mounted}} (via Gear){{/unless}}{{/if}}</span>
+      </label>
+      {{#if system.dualWielding}}<span class="pl-chip">Dual Wielding</span>{{/if}}
+      {{#if system.wieldingShield}}<span class="pl-chip">Shield</span>{{/if}}
+    </div>
+  </div>
+</header>

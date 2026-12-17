@@ -1,0 +1,328 @@
+/**
+ * Headless smoke test against Foundry's real isomorphic common/server.mjs DataModels + all 300 rulebook moves,
+ * Handlebars template compilation, use-before-define check, dice/crit/token math, and flag dot-safety.
+ *
+ * Usage: node scripts/smoke.ts
+ */
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import Handlebars from "handlebars";
+import { createServer } from "vite";
+import { defaultAppDir } from "./foundry-paths.ts";
+import { findUseBeforeDefine } from "./use-before-define.ts";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const RULEBOOK = path.resolve(ROOT, "..", "rulebook");
+const FOUNDRY_APP = defaultAppDir();
+
+/* -------------------------------------------- */
+/*  1. Static checks: templates & use-before-def */
+/* -------------------------------------------- */
+
+const ubd = findUseBeforeDefine(ROOT);
+assert.deepEqual(ubd, [], `Use-before-define detected:\n${ubd.join("\n")}`);
+console.log("ok  use-before-define check");
+
+const templateFiles: string[] = [];
+const walkTemplates = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkTemplates(full);
+        else if (entry.name.endsWith(".hbs")) templateFiles.push(full);
+    }
+};
+walkTemplates(path.join(ROOT, "static", "templates"));
+assert.ok(templateFiles.length >= 10, `expected templates, found ${templateFiles.length}`);
+for (const file of templateFiles) {
+    Handlebars.precompile(fs.readFileSync(file, "utf8"));
+}
+console.log(`ok  ${templateFiles.length} Handlebars templates compile`);
+
+/* -------------------------------------------- */
+/*  2. Load Foundry common/ + system modules    */
+/* -------------------------------------------- */
+
+const foundry = await import(pathToFileURL(path.join(FOUNDRY_APP, "common", "server.mjs")).href);
+Object.assign(globalThis, {
+    foundry,
+    CONFIG: { Actor: { dataModels: {} }, Item: { dataModels: {} }, ActiveEffect: { dataModels: {} } },
+});
+
+const vite = await createServer({ server: { middlewareMode: true }, appType: "custom", logLevel: "error" });
+try {
+    const config = await vite.ssrLoadModule("/src/config.ts");
+    const { CharacterModel } = await vite.ssrLoadModule("/src/data/actor.ts");
+    const { MoveModel, EquipmentModel, SpellModel } = await vite.ssrLoadModule("/src/data/item.ts");
+    const { PaintedLandsEffectModel } = await vite.ssrLoadModule("/src/data/effect.ts");
+    const dice = await vite.ssrLoadModule("/src/rules/dice.ts");
+    const tokens = await vite.ssrLoadModule("/src/rules/tokens.ts");
+    const parser = await vite.ssrLoadModule("/src/rules/move-parser.ts");
+    const moveRoll = await vite.ssrLoadModule("/src/rolls/move.ts");
+
+    class StandIn extends foundry.abstract.DataModel {
+        constructor(...args: any[]) {
+            super(...args);
+        }
+        static defineSchema() {
+            return {};
+        }
+        static TYPES: string[] = [];
+    }
+
+    const makeActor = (source: object = {}) => {
+        const actor: any = new StandIn();
+        actor.items = [];
+        actor.system = new CharacterModel(source, { parent: actor });
+        return actor;
+    };
+
+    const makeItem = (actor: any, name: string, type: string, Model: any, source: object) => {
+        const item: any = new StandIn();
+        Object.assign(item, { name, type, actor, documentName: "Item" });
+        item.system = new Model(source, { parent: item });
+        item.system.prepareDerivedData?.();
+        return item;
+    };
+
+    /* ---------- Actor & Equipment derived data ---------- */
+    {
+        const actor = makeActor({
+            health: { value: 25, max: 30 },
+            poise: { value: 50 },
+            tokens: { accuracy: 2, armor: 2 }, // should clamp to 2 + 1 = 3
+        });
+        actor.items.push(
+            makeItem(actor, "Light Armor", "equipment", EquipmentModel, {
+                slot: "armor",
+                armorTier: "light",
+                equipped: true,
+            }),
+            makeItem(actor, "Shield", "equipment", EquipmentModel, {
+                slot: "offhand",
+                isShield: true,
+                acMod: 1,
+                equipped: true,
+            }),
+            makeItem(actor, "Heavy Armor (stashed)", "equipment", EquipmentModel, {
+                slot: "armor",
+                armorTier: "heavy",
+                acMod: 5,
+                equipped: false,
+            }),
+            makeItem(actor, "Dagger", "equipment", EquipmentModel, {
+                slot: "mainhand",
+                weaponCategory: "shortblades",
+                attackMod: 1,
+                equipped: true,
+            }),
+        );
+
+        const sys = actor.system;
+        sys.prepareBaseData();
+        // Simulate an ActiveEffect granting +2 AC and +1D damage
+        sys.bonuses.ac += 2;
+        sys.bonuses.damageDice += 1;
+        sys.prepareDerivedData();
+
+        assert.equal(sys.tokens.accuracy, 2, "accuracy preserved");
+        assert.equal(sys.tokens.armor, 1, "armor clamped so total <= 3");
+        assert.equal(sys.totalTokens, 3);
+        assert.equal(sys.effectiveArmorTier, "light", "equipped Light Armor overrides default none");
+        assert.equal(sys.ac, 7 + 1 + 2, "AC = 7 (light) + 1 (shield) + 2 (effect) = 10");
+        assert.equal(sys.attackBonus, 1, "equipped weapon attackMod");
+        assert.equal(sys.damageDiceBonus, 1, "+1D from ActiveEffect");
+        assert.equal(sys.mainhandWeapon, "shortblades");
+        assert.equal(sys.wieldingShield, true);
+        assert.equal(sys.dualWielding, false);
+
+        // Equipment ActiveEffect suppression check
+        const unequippedItem = actor.items.find((i: any) => i.name.includes("stashed"));
+        const effParent: any = new StandIn({}, { parent: unequippedItem });
+        effParent.duration = { expired: false };
+        const effModel = new PaintedLandsEffectModel({ category: "buff" }, { parent: effParent });
+        assert.equal(effModel.isSuppressed, true, "effect on unequipped gear is suppressed");
+    }
+    console.log("ok  Actor, Equipment, and ActiveEffect DataModels");
+
+    /* ---------- Token math ---------- */
+    {
+        const r1 = tokens.applyTokenDelta({ accuracy: 1, armor: 1 }, 2, 0);
+        assert.deepEqual(r1.next, { accuracy: 2, armor: 1 });
+        assert.equal(r1.addedAccuracy, 1);
+        assert.equal(r1.capped, true);
+
+        const r2 = tokens.applyTokenDelta({ accuracy: 2, armor: 1 }, -1, 1);
+        assert.deepEqual(r2.next, { accuracy: 1, armor: 2 });
+        assert.equal(r2.capped, false);
+    }
+    console.log("ok  Token cap & delta math");
+
+    /* ---------- Dice, Vagabond tests, Crits, Poise ---------- */
+    {
+        assert.equal(dice.attackDiceFormula("neutral"), "2d6");
+        assert.equal(dice.attackDiceFormula("advantage"), "3d6kh2");
+        assert.equal(dice.attackDiceFormula("disadvantage"), "3d6kl2");
+
+        assert.equal(dice.skillDiceFormula("neutral"), "2d6");
+        assert.equal(dice.skillDiceFormula("advantage"), "3d6kl2");
+        assert.equal(dice.skillDiceFormula("disadvantage"), "3d6kh2");
+
+        assert.equal(dice.evaluateSkillTest([2, 3], 3, "none").outcome, "full");
+        assert.equal(dice.evaluateSkillTest([2, 5], 3, "none").outcome, "partial");
+        assert.equal(dice.evaluateSkillTest([4, 6], 3, "none").outcome, "failure");
+        // -1 to one die flips a 4 against rating 3 into a 3 (partial success!)
+        const oneMod = dice.evaluateSkillTest([4, 6], 3, "one-minus-1");
+        assert.equal(oneMod.outcome, "partial");
+        assert.deepEqual(oneMod.adjustedDice, [3, 6]);
+        // -1 to both dice flips [4, 4] against rating 3 into [3, 3] (full success!)
+        assert.equal(dice.evaluateSkillTest([4, 4], 3, "both-minus-1").outcome, "full");
+
+        const rules = [
+            { rolls: [11], multiplier: 2, text: "Deal 2x damage" },
+            { rolls: [12], instantKill: true, text: "Instant Kill" },
+        ];
+        // Non-shortblade: Accuracy Token cannot unlock crit
+        assert.equal(dice.matchCritRule(rules, 10, 2, false), null);
+        // Shortblade: natural 10 + 1 Acc -> 11 (2x); +2 Acc -> 12 (Instant Kill)
+        assert.equal(dice.matchCritRule(rules, 10, 1, true)?.multiplier, 2);
+        assert.equal(dice.matchCritRule(rules, 10, 2, true)?.instantKill, true);
+
+        assert.equal(dice.rerollPoiseCost(0), 5);
+        assert.equal(dice.rerollPoiseCost(1), 10);
+        assert.equal(dice.rerollPoiseCost(2), 15);
+        assert.equal(dice.roundEndPoiseGain(1), 5);
+        assert.equal(dice.roundEndPoiseGain(3), 15);
+        assert.equal(moveRoll.adjustDamageDice("2d6", 1), "3d6");
+        assert.equal(moveRoll.adjustDamageDice("1d4", -2), "1d4");
+    }
+    console.log("ok  Dice, Vagabond evaluation, Crit & Shortblade token rules, Poise math");
+
+    /* ---------- All 300 rulebook moves ---------- */
+    {
+        const actor = makeActor();
+        let count = 0;
+        const byName = new Map<string, any>();
+
+        for (const [skillKey, meta] of Object.entries(config.WEAPON_SKILLS) as [string, { file: string }][]) {
+            const raw = JSON.parse(fs.readFileSync(path.join(RULEBOOK, meta.file), "utf8"));
+            assert.equal(raw.length, 50, `${meta.file} should have 50 moves`);
+            for (const m of raw) {
+                const item = makeItem(actor, m.name, "move", MoveModel, {
+                    weaponSkill: skillKey,
+                    order: Number.parseInt(m.order, 10),
+                    poiseRequirement: parser.parsePoiseNumber(m.poise_requirement),
+                    poiseCost: parser.parsePoiseNumber(m.poise_cost),
+                    additionalRequirements: (m.additional_requirements ?? []).map(parser.stripBullet).filter((s: string) => s && s.toLowerCase() !== "none"),
+                    effects: (m.effects ?? []).map(parser.stripBullet).filter((s: string) => s && s.toLowerCase() !== "none"),
+                    description: (m.description ?? []).join(" "),
+                });
+                byName.set(`${skillKey}/${m.name}`, item.system);
+                count++;
+            }
+        }
+        assert.equal(count, 300, "all 300 moves validated");
+
+        // Spot-check key moves across movesets
+        const swallow = byName.get("longblades/Swallow Reversal");
+        assert.equal(swallow.poiseRequirement, 90);
+        assert.equal(swallow.poiseCost, -30);
+        assert.equal(swallow.automation.damageFormula, "4d6");
+        assert.equal(swallow.automation.critRules.length, 2);
+        assert.equal(swallow.automation.critRules.find((r: any) => r.rolls.includes(12)).instantKill, true);
+        assert.equal(swallow.automation.critRules.find((r: any) => r.rolls.includes(11)).multiplier, 2);
+
+        const flicker = byName.get("longblades/Flicker Slash");
+        assert.equal(flicker.poiseCost, 10);
+        assert.equal(flicker.automation.gainAccuracyTokens, 1);
+
+        const enGarde = byName.get("longblades/En Garde");
+        assert.equal(enGarde.poiseCost, 25);
+        assert.equal(enGarde.automation.isAttack, false);
+
+        const stunning = byName.get("longblades/Stunning Slash");
+        assert.deepEqual(stunning.automation.d6Roll?.stunOn, [6]);
+
+        const jesting = byName.get("polearms/Jesting Thrust");
+        assert.equal(jesting.automation.d6Roll?.poiseLossTimes5, true);
+
+        // SpellModel sanity check
+        const sp = makeItem(actor, "Spiritbolt", "spell", SpellModel, {
+            school: "spiritwresting",
+            spiritualRequirement: "aggressive or vengeful spirit",
+            charged: true,
+            capturedSpirit: "Vengeful Bandit",
+            options: ["Deal 3d10 damage to a single target"],
+        });
+        assert.equal(sp.system.charged, true);
+    }
+    console.log("ok  All 300 rulebook moves + SpellModel parsed and validated");
+
+    /* ---------- Flag dot-expansion safety & HTML escaping ---------- */
+    {
+        const flagField = new foundry.data.fields.DocumentFlagsField();
+        const sampleState = {
+            actorUuid: "Scene.abc.Token.def.Actor.ghi",
+            actorName: "<script>alert(1)</script>",
+            moveName: "Slash & <Burn>",
+            weaponSkill: "shortblades",
+            order: 4,
+            poiseCost: -15,
+            isAttack: true,
+            mode: "advantage",
+            naturalRoll: 10,
+            attackDice: [
+                { value: 6, faces: 6, active: true, discarded: false },
+                { value: 4, faces: 6, active: true, discarded: false },
+                { value: 1, faces: 6, active: false, discarded: true },
+            ],
+            accuracyMod: 1,
+            accuracyTokensSpent: 1,
+            damageFormula: "2d4",
+            baseDamage: 6,
+            damageDice: [
+                { value: 3, faces: 4, active: true, discarded: false },
+                { value: 3, faces: 4, active: true, discarded: false },
+            ],
+            damageFlatBonus: 0,
+            nonlethal: false,
+            critRules: [{ rolls: [11], multiplier: 2, text: "Deal 2x damage" }],
+            bonusCritDamage: 0,
+            bonusCritDice: [],
+            d6Lines: [],
+            poiseDamage: 5,
+            bleedFormula: "1d4",
+            tokensGainedText: "",
+            maneuver: "",
+            aoe: "",
+            positionalNote: "",
+            requirements: [],
+            notes: [],
+            armorTokenSpends: [["Scene.abc.Token.xyz.Actor.target", "Bandit <Boss>", 1]],
+        };
+
+        const cleaned = flagField.clean({ [config.SYSTEM_ID]: { moveCard: sampleState } });
+        assert.deepEqual(
+            cleaned[config.SYSTEM_ID].moveCard.armorTokenSpends,
+            [["Scene.abc.Token.xyz.Actor.target", "Bandit <Boss>", 1]],
+            "tuple array survives DocumentFlagsField cleaning without dot expansion",
+        );
+
+        // Positive control: prove a dotted object key WOULD have been expanded by Foundry!
+        const badCleaned = flagField.clean({ [config.SYSTEM_ID]: { bad: { "Scene.a.Token.b": 1 } } });
+        assert.equal(badCleaned[config.SYSTEM_ID].bad["Scene.a.Token.b"], undefined, "positive control: dotted key expands");
+
+        const html = moveRoll.renderMoveCardHtml(sampleState);
+        assert.ok(!html.includes("<script>"), "HTML escaping neutralizes script tags");
+        assert.ok(html.includes("Slash &amp; &lt;Burn&gt;"), "move name escaped");
+        assert.ok(html.includes("Bandit &lt;Boss&gt;"), "defender name escaped");
+        assert.ok(html.includes("Critical Strike!"), "Shortblade +1 Accuracy Token triggered nat 10 -> 11 crit!");
+        assert.ok(html.includes(">12<"), "2x crit doubled base 6 damage to 12");
+    }
+    console.log("ok  Flag dot-safety positive control & chat card HTML escaping");
+
+    console.log("\nAll smoke checks passed.");
+} finally {
+    await vite.close();
+}

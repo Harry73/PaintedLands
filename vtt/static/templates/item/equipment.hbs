@@ -1,0 +1,105 @@
+<div class="pl-item-sheet">
+  <header class="pl-item-header">
+    <img class="pl-item-img" src="{{item.img}}" alt="{{item.name}}" data-action="editImage" data-edit="img" />
+    <div class="pl-item-title-block">
+      <input class="pl-item-name" type="text" name="name" value="{{item.name}}" placeholder="Equipment Name" />
+      <label class="pl-inline-check">
+        <input type="checkbox" name="system.equipped" {{checked system.equipped}} />
+        <span>Equipped</span>
+      </label>
+    </div>
+  </header>
+
+  <div class="pl-form-grid">
+    <label class="pl-field">
+      <span>Slot</span>
+      <select name="system.slot">
+        {{#each equipmentSlots as |sl|}}
+        <option value="{{sl.key}}" {{#if (eq ../system.slot sl.key)}}selected{{/if}}>{{sl.label}}</option>
+        {{/each}}
+      </select>
+    </label>
+    <label class="pl-field">
+      <span>Weapon Category</span>
+      <select name="system.weaponCategory">
+        <option value="" {{#if (eq system.weaponCategory "")}}selected{{/if}}>None</option>
+        {{#each weaponSkills as |ws|}}
+        <option value="{{ws.key}}" {{#if (eq ../system.weaponCategory ws.key)}}selected{{/if}}>{{ws.label}}</option>
+        {{/each}}
+      </select>
+    </label>
+    <label class="pl-field">
+      <span>Armor Tier</span>
+      <select name="system.armorTier">
+        {{#each armorTiers as |tier|}}
+        <option value="{{tier.key}}" {{#if (eq ../system.armorTier tier.key)}}selected{{/if}}>{{tier.label}}</option>
+        {{/each}}
+      </select>
+    </label>
+    <label class="pl-field">
+      <span>Quantity</span>
+      <input type="number" name="system.quantity" value="{{system.quantity}}" min="0" />
+    </label>
+    <label class="pl-field">
+      <span>AC Modifier</span>
+      <input type="number" name="system.acMod" value="{{system.acMod}}" />
+    </label>
+    <label class="pl-field">
+      <span>Hit Damage Reduction</span>
+      <input type="number" name="system.damageReduction" value="{{system.damageReduction}}" min="0" />
+    </label>
+    <label class="pl-field">
+      <span>Combat Start Poise Mod</span>
+      <input type="number" name="system.combatStartPoiseMod" value="{{system.combatStartPoiseMod}}" />
+    </label>
+    <label class="pl-field">
+      <span>Attack Modifier</span>
+      <input type="number" name="system.attackMod" value="{{system.attackMod}}" />
+    </label>
+    <label class="pl-field">
+      <span>Flat Damage Mod</span>
+      <input type="number" name="system.damageMod" value="{{system.damageMod}}" />
+    </label>
+    <label class="pl-field">
+      <span>Damage Dice Mod (+XD)</span>
+      <input type="number" name="system.damageDiceMod" value="{{system.damageDiceMod}}" />
+    </label>
+  </div>
+
+  <label class="pl-inline-check pl-shield-check">
+    <input type="checkbox" name="system.isShield" {{checked system.isShield}} />
+    <span>Counts as a Shield</span>
+  </label>
+
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h4>Active Effects {{#unless system.equipped}}<small class="pl-muted">(inactive until equipped)</small>{{/unless}}</h4>
+      <button type="button" class="pl-btn-sm" data-action="addEffect">
+        <i class="fa-solid fa-plus"></i> Add Effect
+      </button>
+    </div>
+    {{#if effects.length}}
+    <div class="pl-effect-list">
+      {{#each effects as |eff|}}
+      <div class="pl-effect-row" data-effect-id="{{eff.id}}">
+        <img class="pl-row-icon" src="{{eff.img}}" alt="" />
+        <a class="pl-equip-name" data-action="editEffect">{{eff.name}}</a>
+        <div class="pl-row-actions">
+          <button type="button" class="pl-icon-btn" data-action="editEffect" title="Edit"><i class="fa-solid fa-pen"></i></button>
+          <button type="button" class="pl-icon-btn" data-action="deleteEffect" title="Delete"><i class="fa-solid fa-trash"></i></button>
+        </div>
+      </div>
+      {{/each}}
+    </div>
+    {{else}}
+    <p class="pl-empty">No Active Effects on this item.</p>
+    {{/if}}
+  </div>
+
+  <div class="pl-section">
+    <h4>Description</h4>
+    <prose-mirror name="system.description" value="{{system.description}}" toggled>
+      {{{enrichedDescription}}}
+    </prose-mirror>
+  </div>
+</div>

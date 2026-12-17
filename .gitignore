@@ -2,6 +2,10 @@ __pycache__/
 .pyc
 .idea/
 data/
+!vtt/src/data/
 html/generated/
 *.pem
 todo.md
+vtt/node_modules/
+vtt/dist/
+vtt/build/

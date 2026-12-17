@@ -1,0 +1,151 @@
+/**
+ * PaintedLandsActor: convenience methods for Vagabond skill rolls, Weapon Moves, basic actions,
+ * Spiritwresting/Earthcalling spells, token updates, equipment slot enforcement, and 6-hour Rests.
+ */
+import {
+    BASIC_ACTIONS,
+    EQUIPMENT_SLOTS,
+    REST_POISE,
+    SYSTEM_ID,
+    type EquipmentSlotKey,
+    type VagabondSkillKey,
+} from "../config.ts";
+import { esc } from "../chat/html.ts";
+import type { CharacterModel } from "../data/actor.ts";
+import type { EquipmentModel, SpellModel } from "../data/item.ts";
+import { promptAndUseMove } from "../rolls/move.ts";
+import { promptAndRollSkill } from "../rolls/skill.ts";
+import { castSpell, chargeSpiritwrest } from "../rolls/spell.ts";
+import { applyTokenDelta } from "../rules/tokens.ts";
+
+export class PaintedLandsActor extends Actor {
+    get plSystem(): CharacterModel {
+        return this.system as unknown as CharacterModel;
+    }
+
+    async rollVagabondSkill(
+        skillKey: VagabondSkillKey,
+        options?: { skipDialog?: boolean },
+    ): Promise<ChatMessage.Implementation | null> {
+        return promptAndRollSkill(this as unknown as Actor.Implementation, skillKey, options);
+    }
+
+    async useMove(
+        item: Item.Implementation,
+        options?: { skipDialog?: boolean },
+    ): Promise<ChatMessage.Implementation | null> {
+        return promptAndUseMove(this as unknown as Actor.Implementation, item, options);
+    }
+
+    async useBasicAction(actionId: string): Promise<ChatMessage.Implementation | null> {
+        const action = BASIC_ACTIONS.find((a) => a.id === actionId);
+        if (!action) return null;
+        const html = `
+            <div class="pl-card pl-basic-card">
+                <header class="pl-card-header">
+                    <span class="pl-card-title"><i class="${action.icon}"></i> ${esc(action.name)}</span>
+                    <span class="pl-badge">Action</span>
+                </header>
+                <div class="pl-card-body">
+                    <p>${esc(action.summary)}</p>
+                </div>
+            </div>
+        `;
+        return (await ChatMessage.create({
+            speaker: ChatMessage.getSpeaker({ actor: this as never }),
+            content: html,
+        } as never)) as ChatMessage.Implementation;
+    }
+
+    async castSpell(item: Item.Implementation): Promise<ChatMessage.Implementation | null> {
+        return castSpell(this as unknown as Actor.Implementation, item);
+    }
+
+    async chargeSpell(item: Item.Implementation): Promise<void> {
+        return chargeSpiritwrest(this as unknown as Actor.Implementation, item);
+    }
+
+    /** Adjust Accuracy/Armor tokens while respecting the shared cap of 3 total tokens. */
+    async adjustTokens(deltaAccuracy = 0, deltaArmor = 0): Promise<void> {
+        const sys = this.plSystem;
+        const res = applyTokenDelta(sys.tokens, deltaAccuracy, deltaArmor);
+        if (res.capped) {
+            ui.notifications?.info(`${this.name} can hold at most 3 tokens total.`);
+        }
+        await this.update({
+            "system.tokens.accuracy": res.next.accuracy,
+            "system.tokens.armor": res.next.armor,
+        } as never);
+    }
+
+    /** Toggle an equipment item's equipped state, unequipping any competing item in a single-slot category. */
+    async toggleEquipment(item: Item.Implementation): Promise<void> {
+        if (item.type !== "equipment") return;
+        const eq = item.system as unknown as EquipmentModel;
+        const nextEquipped = !eq.equipped;
+        const slotMeta = EQUIPMENT_SLOTS[eq.slot as EquipmentSlotKey];
+        const updates: Record<string, unknown>[] = [{ _id: item.id, "system.equipped": nextEquipped }];
+
+        if (nextEquipped && slotMeta && slotMeta.maxEquipped === 1) {
+            for (const other of this.items) {
+                if (other.id === item.id || other.type !== "equipment") continue;
+                const otherEq = other.system as unknown as EquipmentModel;
+                if (otherEq.equipped && otherEq.slot === eq.slot) {
+                    updates.push({ _id: other.id, "system.equipped": false });
+                }
+            }
+        }
+        await this.updateEmbeddedDocuments("Item", updates as never);
+    }
+
+    /**
+     * 6-hour rest with full body contact on bare earth:
+     * - Resets Poise to 50
+     * - Releases all held spirits from Spiritwresting spells and resets 1/rest usage
+     */
+    async takeRest(): Promise<void> {
+        const sys = this.plSystem;
+        const prevPoise = sys.poise.value;
+        await this.update({
+            "system.poise.value": REST_POISE,
+            "system.poise.preCombat": null,
+        } as never);
+
+        const spellUpdates: Record<string, unknown>[] = [];
+        let spiritsReleased = 0;
+        for (const item of this.items) {
+            if (item.type !== "spell") continue;
+            const spell = item.system as unknown as SpellModel;
+            if (spell.school === "spiritwresting" && (spell.charged || spell.usedThisRest || spell.capturedSpirit)) {
+                if (spell.charged) spiritsReleased++;
+                spellUpdates.push({
+                    _id: item.id,
+                    "system.charged": false,
+                    "system.capturedSpirit": "",
+                    "system.usedThisRest": false,
+                });
+            }
+        }
+        if (spellUpdates.length) {
+            await this.updateEmbeddedDocuments("Item", spellUpdates as never);
+        }
+
+        const html = `
+            <div class="pl-card pl-rest-card">
+                <header class="pl-card-header">
+                    <span class="pl-card-title"><i class="fa-solid fa-campground"></i> ${esc(this.name)} Rests (6h)</span>
+                </header>
+                <div class="pl-card-body">
+                    <p>Poise reset: ${prevPoise} → <strong>${REST_POISE}</strong>.${
+                        spiritsReleased ? ` Released ${spiritsReleased} held spirit(s).` : ""
+                    } Spiritwrests refreshed.</p>
+                </div>
+            </div>
+        `;
+        await ChatMessage.create({
+            speaker: ChatMessage.getSpeaker({ actor: this as never }),
+            content: html,
+            flags: { [SYSTEM_ID]: {} },
+        } as never);
+    }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "painted-lands-foundry",
+  "version": "0.1.0",
+  "description": "The Painted Lands 2d6 tabletop RPG system for Foundry VTT v14",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "vite build && npm run packs",
+    "build:code": "vite build",
+    "watch": "vite build --watch",
+    "packs": "node scripts/build-packs.ts",
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke.ts",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "link": "node scripts/link-foundry.ts",
+    "live": "node scripts/live.ts"
+  },
+  "devDependencies": {
+    "@foundryvtt/foundryvtt-cli": "^3.0.5",
+    "@types/node": "^26.6.11",
+    "classic-level": "^3.0.0",
+    "fvtt-types": "^14.370.0-beta.20261107215328",
+    "handlebars": "^4.7.8",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.0"
+  },
+  "allowScripts": {
+    "classic-level@3.0.0": true
+  }
+}

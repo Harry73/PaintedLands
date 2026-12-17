@@ -1,0 +1,52 @@
+<section class="tab pl-tab pl-skills-tab {{tab.cssClass}}" data-group="primary" data-tab="skills">
+  <div class="pl-section">
+    <div class="pl-section-head">
+      <h3>Vagabond Skills <small class="pl-muted">(Rated 2–5 · Roll 2d6 under per die)</small></h3>
+    </div>
+    <div class="pl-skill-grid">
+      {{#each vagabondSkills as |sk|}}
+      <div class="pl-skill-card">
+        <div class="pl-skill-card-top">
+          <button type="button" class="pl-skill-roll-btn" data-action="rollSkill" data-skill="{{sk.key}}" title="Roll {{sk.label}} (Shift-click for quick neutral roll)">
+            <i class="fa-solid fa-dice"></i> {{sk.label}}
+          </button>
+          <input type="number" class="pl-skill-input" name="system.skills.vagabond.{{sk.key}}" value="{{sk.value}}" min="1" max="6" />
+        </div>
+        <p class="pl-skill-desc">{{sk.description}}</p>
+      </div>
+      {{/each}}
+    </div>
+  </div>
+
+  <div class="pl-two-col">
+    <div class="pl-section">
+      <div class="pl-section-head">
+        <h3>Weapon Skills <small class="pl-muted">(1–50)</small></h3>
+        <button type="button" class="pl-btn-sm" data-action="openCompendium" data-pack="moves">Compendium</button>
+      </div>
+      <div class="pl-level-list">
+        {{#each weaponSkills as |ws|}}
+        <label class="pl-level-row">
+          <span>{{ws.label}}</span>
+          <input type="number" class="pl-skill-input" name="system.skills.weapon.{{ws.key}}" value="{{ws.value}}" min="1" max="50" />
+        </label>
+        {{/each}}
+      </div>
+    </div>
+
+    <div class="pl-section">
+      <div class="pl-section-head">
+        <h3>Magic Skills <small class="pl-muted">(0–50)</small></h3>
+        <button type="button" class="pl-btn-sm" data-action="openCompendium" data-pack="spells">Compendium</button>
+      </div>
+      <div class="pl-level-list">
+        {{#each magicSkills as |ms|}}
+        <label class="pl-level-row">
+          <span>{{ms.label}}</span>
+          <input type="number" class="pl-skill-input" name="system.skills.magic.{{ms.key}}" value="{{ms.value}}" min="0" max="50" />
+        </label>
+        {{/each}}
+      </div>
+    </div>
+  </div>
+</section>
