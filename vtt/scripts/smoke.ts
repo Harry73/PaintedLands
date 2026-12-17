@@ -102,7 +102,7 @@ try {
             makeItem(actor, "Shield", "equipment", EquipmentModel, {
                 slot: "offhand",
                 isShield: true,
-                acMod: 1,
+                combatStartArmorTokens: 1,
                 equipped: true,
             }),
             makeItem(actor, "Heavy Armor (stashed)", "equipment", EquipmentModel, {
@@ -130,12 +130,23 @@ try {
         assert.equal(sys.tokens.armor, 1, "armor clamped so total <= 3");
         assert.equal(sys.totalTokens, 3);
         assert.equal(sys.effectiveArmorTier, "light", "equipped Light Armor overrides default none");
-        assert.equal(sys.ac, 7 + 1 + 2, "AC = 7 (light) + 1 (shield) + 2 (effect) = 10");
+        assert.equal(sys.ac, 7 + 2, "AC = 7 (light) + 0 (shield) + 2 (effect) = 9");
+        assert.equal(sys.combatStartPoiseMod, -10, "Light Armor tier supplies -10 start Poise");
+        assert.equal(sys.combatStartArmorTokens, 1, "Shield supplies +1 start Armor Token");
+        assert.equal(sys.damageReduction, 0, "Light Armor has 0 DR");
         assert.equal(sys.attackBonus, 1, "equipped weapon attackMod");
         assert.equal(sys.damageDiceBonus, 1, "+1D from ActiveEffect");
         assert.equal(sys.mainhandWeapon, "shortblades");
         assert.equal(sys.wieldingShield, true);
         assert.equal(sys.dualWielding, false);
+
+        // Base Armor selector alone (without armor Item) must also apply Heavy Armor DR 2 & -15 Start Poise
+        const npc = makeActor({ armorTier: "heavy" });
+        npc.system.prepareBaseData();
+        npc.system.prepareDerivedData();
+        assert.equal(npc.system.ac, 8, "Base Heavy Armor gives AC 8");
+        assert.equal(npc.system.damageReduction, 2, "Base Heavy Armor gives DR 2");
+        assert.equal(npc.system.combatStartPoiseMod, -15, "Base Heavy Armor gives -15 Start Poise");
 
         // Equipment ActiveEffect suppression check
         const unequippedItem = actor.items.find((i: any) => i.name.includes("stashed"));
@@ -247,6 +258,32 @@ try {
         const jesting = byName.get("polearms/Jesting Thrust");
         assert.equal(jesting.automation.d6Roll?.poiseLossTimes5, true);
 
+        // Paragon's inline "Critical Strike: 2x Damage on 12" must parse into critRules
+        const paragon = byName.get("blunt/Paragon");
+        assert.equal(paragon.automation.critRules.length, 1, "Paragon has 1 crit rule");
+        assert.deepEqual(paragon.automation.critRules[0].rolls, [12]);
+        assert.equal(paragon.automation.critRules[0].multiplier, 2);
+
+        // Conditional / granted crit blocks ("...has the following:") must NOT become unconditional critRules
+        // and must preserve their On Attack Roll text in notes!
+        for (const key of [
+            "axes/Endreaver",
+            "axes/Culling Cleave",
+            "polearms/Willbreaker",
+            "ranged/Big Game Hunting",
+            "ranged/Hunter's Mark",
+            "ranged/Broadhead Shot",
+            "shortblades/Backup Slice",
+            "shortblades/Ambush Slice",
+        ]) {
+            const mv = byName.get(key);
+            assert.equal(mv.automation.critRules.length, 0, `${key} conditional crit must not be unconditional`);
+            assert.ok(
+                mv.automation.notes.some((n: string) => /On Attack Roll/i.test(n)),
+                `${key} must keep its conditional crit text in notes`,
+            );
+        }
+
         // SpellModel sanity check
         const sp = makeItem(actor, "Spiritbolt", "spell", SpellModel, {
             school: "spiritwresting",
@@ -264,8 +301,8 @@ try {
         const flagField = new foundry.data.fields.DocumentFlagsField();
         const sampleState = {
             actorUuid: "Scene.abc.Token.def.Actor.ghi",
-            actorName: "<script>alert(1)</script>",
-            moveName: "Slash & <Burn>",
+            actorName: "Hero",
+            moveName: "<script>alert(1)</script> Slash & <Burn>",
             weaponSkill: "shortblades",
             order: 4,
             poiseCost: -15,
@@ -314,8 +351,8 @@ try {
         assert.equal(badCleaned[config.SYSTEM_ID].bad["Scene.a.Token.b"], undefined, "positive control: dotted key expands");
 
         const html = moveRoll.renderMoveCardHtml(sampleState);
-        assert.ok(!html.includes("<script>"), "HTML escaping neutralizes script tags");
-        assert.ok(html.includes("Slash &amp; &lt;Burn&gt;"), "move name escaped");
+        assert.ok(!html.includes("<script>"), "HTML escaping neutralizes script tags in moveName");
+        assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt; Slash &amp; &lt;Burn&gt;"), "move name escaped");
         assert.ok(html.includes("Bandit &lt;Boss&gt;"), "defender name escaped");
         assert.ok(html.includes("Critical Strike!"), "Shortblade +1 Accuracy Token triggered nat 10 -> 11 crit!");
         assert.ok(html.includes(">12<"), "2x crit doubled base 6 damage to 12");

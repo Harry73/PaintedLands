@@ -35,9 +35,9 @@ export type MagicSkillKey = keyof typeof MAGIC_SKILLS;
 export const MAGIC_SKILL_KEYS = Object.keys(MAGIC_SKILLS) as MagicSkillKey[];
 
 export const ARMOR_TIERS = {
-    none: { label: "No Armor", ac: 6 },
-    light: { label: "Light Armor", ac: 7 },
-    heavy: { label: "Heavy Armor", ac: 8 },
+    none: { label: "No Armor", ac: 6, damageReduction: 0, combatStartPoiseMod: 0 },
+    light: { label: "Light Armor", ac: 7, damageReduction: 0, combatStartPoiseMod: -10 },
+    heavy: { label: "Heavy Armor", ac: 8, damageReduction: 2, combatStartPoiseMod: -15 },
 } as const;
 export type ArmorTierKey = keyof typeof ARMOR_TIERS;
 

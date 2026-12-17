@@ -1,5 +1,5 @@
 /**
- * Applying damage, poise loss, healing, and combat conditions (Bleed, Stunned) to actors,
+ * Applying damage, poise loss, healing/recovery, and combat conditions (Bleed, Stunned) to actors,
  * always posting a clean summary card with a square Undo button.
  */
 import { SYSTEM_ID } from "../config.ts";
@@ -23,6 +23,15 @@ export interface HitPayload {
     bypassAC?: boolean;
     /** True for DoT ticks (e.g. Bleed), which are not hits and bypass flat hit Damage Reduction. */
     bypassDR?: boolean;
+    /** Foundry User ID of the player who initiated this Apply, so they still see the Undo button when GM-relayed. */
+    requesterId?: string;
+}
+
+export interface RecoveryPayload {
+    sourceName: string;
+    health?: number;
+    poise?: number;
+    requesterId?: string;
 }
 
 export interface ActorDeltaPayload {
@@ -32,23 +41,30 @@ export interface ActorDeltaPayload {
     armorTokensDelta?: number;
 }
 
-/** Apply a direct resource/token delta to an actor and return an UndoRecord for it. */
+/** Apply a direct resource/token delta to an actor and return an exact-delta UndoRecord for it. */
 export async function applyActorDelta(actor: Actor.Implementation, delta: ActorDeltaPayload): Promise<UndoRecord> {
     const sys = actor.system as unknown as CharacterModel;
     const update: Record<string, unknown> = {};
     const record: NonNullable<UndoRecord["actorChanges"]>[number] = { actorUuid: actor.uuid! };
 
     if (delta.healthDelta) {
-        record.previousHealth = sys.health.value;
-        update["system.health.value"] = Math.max(0, Math.min(sys.health.max, sys.health.value + delta.healthDelta));
+        const nextHealth = Math.max(0, Math.min(sys.health.max, sys.health.value + delta.healthDelta));
+        const actual = nextHealth - sys.health.value;
+        if (actual !== 0) {
+            record.healthDelta = actual;
+            update["system.health.value"] = nextHealth;
+        }
     }
     if (delta.poiseDelta) {
         record.poiseDelta = delta.poiseDelta;
         update["system.poise.value"] = sys.poise.value + delta.poiseDelta;
     }
     if (delta.accuracyTokensDelta || delta.armorTokensDelta) {
-        record.previousTokens = { accuracy: sys.tokens.accuracy, armor: sys.tokens.armor };
         const res = applyTokenDelta(sys.tokens, delta.accuracyTokensDelta ?? 0, delta.armorTokensDelta ?? 0);
+        const accDiff = res.next.accuracy - sys.tokens.accuracy;
+        const armDiff = res.next.armor - sys.tokens.armor;
+        if (accDiff !== 0) record.accuracyTokensDelta = accDiff;
+        if (armDiff !== 0) record.armorTokensDelta = armDiff;
         update["system.tokens.accuracy"] = res.next.accuracy;
         update["system.tokens.armor"] = res.next.armor;
     }
@@ -56,7 +72,57 @@ export async function applyActorDelta(actor: Actor.Implementation, delta: ActorD
     if (Object.keys(update).length) {
         await actor.update(update as never);
     }
-    return { actorChanges: [record] };
+    return { actorChanges: Object.keys(update).length ? [record] : [] };
+}
+
+/** Apply health and/or poise recovery (e.g. Enrich the Soul) and post an undoable summary chat card. */
+export async function applyRecoveryToActor(actor: Actor.Implementation, payload: RecoveryPayload): Promise<void> {
+    const sys = actor.system as unknown as CharacterModel;
+    const prevHealth = sys.health.value;
+    const prevPoise = sys.poise.value;
+    const lines: string[] = [];
+
+    const undo = await applyActorDelta(actor, {
+        healthDelta: payload.health ?? 0,
+        poiseDelta: payload.poise ?? 0,
+    });
+
+    const cur = actor.system as unknown as CharacterModel;
+    if (payload.health) {
+        lines.push(`Recovered <strong>${cur.health.value - prevHealth}</strong> Health: ${prevHealth} → <strong>${cur.health.value}</strong>`);
+    }
+    if (payload.poise) {
+        lines.push(`Recovered <strong>${payload.poise}</strong> Poise: ${prevPoise} → <strong>${cur.poise.value}</strong>`);
+    }
+    if (!lines.length) lines.push("No recovery applied.");
+
+    const html = `
+        <div class="pl-card pl-apply-card">
+            <header class="pl-card-header">
+                <span class="pl-card-title">${esc(actor.name)}</span>
+                <span class="pl-badge pl-badge-gain">${esc(payload.sourceName)}</span>
+            </header>
+            <div class="pl-card-body">
+                <ul class="pl-result-list">${lines.map((l) => `<li>${l}</li>`).join("")}</ul>
+            </div>
+            <footer class="pl-card-footer pl-footer-right">
+                <button type="button" class="pl-btn pl-btn-undo" data-action="undo" title="Undo">
+                    <i class="fa-solid fa-rotate-left"></i>
+                </button>
+            </footer>
+        </div>
+    `;
+
+    await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor: actor as never }),
+        content: html,
+        flags: {
+            [SYSTEM_ID]: {
+                undo,
+                ...(payload.requesterId ? { requesterId: payload.requesterId } : {}),
+            },
+        },
+    } as never);
 }
 
 /** Apply an incoming hit (or direct effect) to a single target actor and post an undoable chat card. */
@@ -91,14 +157,16 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
 
     const prevHealth = sys.health.value;
     if (hit.instantKill) {
-        actorUndo.previousHealth = prevHealth;
+        const actualDelta = 0 - prevHealth;
+        if (actualDelta !== 0) actorUndo.healthDelta = actualDelta;
         update["system.health.value"] = 0;
         summaryLines.push(`<strong>Instant Kill!</strong> Health ${prevHealth} → <strong>0</strong>`);
     } else if (hit.damage > 0) {
         const dr = !hit.bypassDR ? sys.damageReduction : 0;
         const taken = Math.max(0, hit.damage - dr);
-        actorUndo.previousHealth = prevHealth;
         const nextHealth = Math.max(0, prevHealth - taken);
+        const actualDelta = nextHealth - prevHealth;
+        if (actualDelta !== 0) actorUndo.healthDelta = actualDelta;
         update["system.health.value"] = nextHealth;
         const nl = hit.nonlethal ? " (nonlethal)" : "";
         const drNote = dr > 0 ? ` (${hit.damage} − ${dr} DR)` : "";
@@ -139,7 +207,7 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
             name: "Stunned",
             img: "icons/svg/daze.svg",
             statuses: ["stunned"],
-            duration: { rounds: 1 },
+            duration: { value: 1, units: "rounds" },
             system: {
                 category: "condition",
                 bleedFormula: "",
@@ -184,6 +252,11 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
     await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor: actor as never }),
         content: html,
-        flags: { [SYSTEM_ID]: { undo } },
+        flags: {
+            [SYSTEM_ID]: {
+                undo,
+                ...(hit.requesterId ? { requesterId: hit.requesterId } : {}),
+            },
+        },
     } as never);
 }

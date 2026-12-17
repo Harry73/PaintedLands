@@ -47,7 +47,7 @@ Hooks.once("init", () => {
     };
 
     // Poise IS initiative; Combat#rollInitiative sets initiative directly from current Poise.
-    CONFIG.Combat.initiative = { formula: "@poise", decimals: 0 };
+    CONFIG.Combat.initiative = { formula: "@poise.value", decimals: 0 };
 
     CONFIG.statusEffects = STATUSES.map(({ id, name, img, description, category }) => ({
         id,
@@ -71,6 +71,25 @@ Hooks.once("init", () => {
 
     registerChatListeners();
     registerCombatHooks();
+
+    // Enforce single-slot equip even when the Equipped checkbox is toggled directly from an Equipment Item Sheet.
+    Hooks.on("updateItem" as never, ((item: Item.Implementation, changed: Record<string, unknown>, _opts: unknown, userId: string) => {
+        if (userId !== game.user?.id || item.type !== "equipment" || !item.actor) return;
+        if (foundry.utils.getProperty(changed, "system.equipped") !== true) return;
+        const eq = item.system as unknown as EquipmentModel;
+        const slotMeta = config.EQUIPMENT_SLOTS[eq.slot as config.EquipmentSlotKey];
+        if (!slotMeta || slotMeta.maxEquipped !== 1) return;
+        const competing = [...item.actor.items]
+            .filter(
+                (other) =>
+                    other.id !== item.id &&
+                    other.type === "equipment" &&
+                    (other.system as unknown as EquipmentModel).equipped &&
+                    (other.system as unknown as EquipmentModel).slot === eq.slot,
+            )
+            .map((other) => ({ _id: other.id, "system.equipped": false }));
+        if (competing.length) void item.actor.updateEmbeddedDocuments("Item", competing as never);
+    }) as never);
 });
 
 Hooks.once("ready", () => {

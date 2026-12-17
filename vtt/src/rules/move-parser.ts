@@ -97,6 +97,15 @@ function parseCritLine(text: string): CritRule | null {
     return rule;
 }
 
+function parseInlineCritLine(text: string): CritRule | null {
+    const m = text.match(/^Critical Strike:\s*(\d+)x\s*damage\s+on\s+(.+)$/i);
+    if (!m) return null;
+    const multiplier = Number.parseInt(m[1], 10);
+    const rolls = parseRollNumbers(m[2]);
+    if (!rolls.length) return null;
+    return { rolls, multiplier, text: `Deal ${multiplier}x damage` };
+}
+
 /**
  * Parse a move's `effects` bullet list into structured automation + remaining notes.
  */
@@ -121,14 +130,40 @@ export function parseMoveEffects(rawEffects: readonly string[]): MoveAutomation 
 
     const lines = rawEffects.map(stripBullet).filter((l) => l && l.toLowerCase() !== "none");
     let inD6Block = false;
+    let inConditionalBlock = false;
 
     for (const line of lines) {
         if (/^Attack$/i.test(line)) {
             out.isAttack = true;
             inD6Block = false;
+            inConditionalBlock = false;
             continue;
         }
+
+        // A conditional or granted block ("If X, ... has the following:") scopes subsequent Critical Strike /
+        // On Attack Roll lines to that condition. Keep the entire block verbatim in notes rather than firing it
+        // unconditionally on every roll.
+        if (/\bfollowing:\s*$/i.test(line)) {
+            inD6Block = false;
+            inConditionalBlock = true;
+            out.notes.push(line);
+            continue;
+        }
+
+        if (inConditionalBlock) {
+            out.notes.push(line);
+            continue;
+        }
+
         if (/^Critical Strike:?$/i.test(line)) {
+            inD6Block = false;
+            continue;
+        }
+
+        // Inline Critical Strike (e.g. Paragon: "Critical Strike: 2x Damage on 12")
+        const inlineCrit = parseInlineCritLine(line);
+        if (inlineCrit) {
+            out.critRules.push(inlineCrit);
             inD6Block = false;
             continue;
         }

@@ -1,18 +1,18 @@
 /**
  * Interactive chat card button handlers:
  * - Apply Move (checks AC + defender Armor Tokens unless Shift-held; applies damage/instant kill/poise/bleed/stun)
- * - Post-roll +1 Accuracy Token (updates card in place; triggers Shortblades crit upgrades!)
- * - Post-roll +1 Armor Token (defender spends 1 Armor Token for +1 AC against this specific attack)
- * - Vagabond Skill Reroll (-5 / -10 / -15... Poise)
- * - Apply Spell (damage or health/poise recovery)
- * - Square Undo button
+ * - Post-roll +1 Accuracy Token (serialized through GM; triggers Shortblades crit tier upgrades by delta!)
+ * - Post-roll +1 Armor Token (defender spends 1 Armor Token for +1 AC against this specific attack, serialized through GM)
+ * - Vagabond Skill Reroll (-5 / -10 / -15... Poise; marks parent card superseded so earlier cards can't dodge escalation)
+ * - Apply Spell (damage or undoable health/poise recovery)
+ * - Square Undo button (visible to GM, message author, and originating requester)
  * - Collapsible dice breakdown toggle
  */
 import { SYSTEM_ID } from "../config.ts";
 import type { CharacterModel } from "../data/actor.ts";
 import { rerollPoiseCost } from "../rules/dice.ts";
 import { extractDice } from "./html.ts";
-import { getUndo, isUndone, mergeUndo, type UndoRecord } from "./undo.ts";
+import { getUndo, isUndone, mergeUndo, type ActorUndoDelta } from "./undo.ts";
 import {
     effectiveAttackTotal,
     effectiveCritForState,
@@ -24,7 +24,26 @@ import {
 } from "../rolls/move.ts";
 import { rollVagabondSkill, type SkillCardFlags } from "../rolls/skill.ts";
 import type { SpellCardFlags } from "../rolls/spell.ts";
-import { requestDelta, requestHit, requestSpendCardArmorToken, requestUndo } from "../socket.ts";
+import {
+    requestHit,
+    requestRecovery,
+    requestSpendCardAccuracyToken,
+    requestSpendCardArmorToken,
+    requestUndo,
+} from "../socket.ts";
+
+/** Per-message serialization queue so concurrent Accuracy/Armor token spends and Undos never clobber each other. */
+const cardQueues = new Map<string, Promise<void>>();
+export function enqueueCardOp(messageId: string, fn: () => Promise<void>): Promise<void> {
+    const prev = cardQueues.get(messageId) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const tail = next.catch(() => {});
+    cardQueues.set(messageId, tail);
+    void tail.finally(() => {
+        if (cardQueues.get(messageId) === tail) cardQueues.delete(messageId);
+    });
+    return next;
+}
 
 /** Resolve target actors from targeted tokens first, falling back to controlled tokens. */
 function resolveTargetActors(): Actor.Implementation[] {
@@ -37,108 +56,139 @@ function resolveTargetActors(): Actor.Implementation[] {
         .filter((a): a is Actor.Implementation => Boolean(a));
 }
 
-/** Spend 1 Accuracy Token from the attacker on an existing Move card and re-render it in place. */
-export async function spendAccuracyTokenOnCard(message: ChatMessage.Implementation): Promise<void> {
-    if (isUndone(message)) return;
-    const flags = (message.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
-    const state = flags?.moveCard as MoveCardState | undefined;
-    if (!state) return;
+/**
+ * Resolve the defending actor for "+1 Arm": prefer an owned targeted token (for GMs targeting an NPC), then an owned
+ * controlled token, then the user's assigned character. This prevents a player who still has the enemy targeted from
+ * getting "You don't own Enemy" when spending their own Armor Token.
+ */
+function resolveOwnedDefender(): Actor.Implementation | null {
+    const ownedTarget = [...(game.user?.targets ?? [])]
+        .map((t) => t.actor as Actor.Implementation | null)
+        .find((a): a is Actor.Implementation => Boolean(a && a.isOwner));
+    if (ownedTarget) return ownedTarget;
 
-    const attacker = (await fromUuid(state.actorUuid)) as Actor.Implementation | null;
-    if (!attacker) return;
-    if (!attacker.isOwner) {
-        ui.notifications?.warn(`Only ${attacker.name}'s owner or the GM can spend their Accuracy Tokens.`);
-        return;
-    }
+    const ownedControlled = (canvas?.tokens?.controlled ?? [])
+        .map((t) => t.actor as Actor.Implementation | null)
+        .find((a): a is Actor.Implementation => Boolean(a && a.isOwner));
+    if (ownedControlled) return ownedControlled;
 
-    const sys = attacker.system as unknown as CharacterModel;
-    if (sys.tokens.accuracy <= 0) {
-        ui.notifications?.warn(`${attacker.name} has no Accuracy Tokens to spend.`);
-        return;
-    }
+    const assigned = game.user?.character as Actor.Implementation | null;
+    if (assigned?.isOwner) return assigned;
 
-    const prevCrit = effectiveCritForState(state);
-    await attacker.update({ "system.tokens.accuracy": sys.tokens.accuracy - 1 } as never);
-
-    const nextState: MoveCardState = {
-        ...state,
-        accuracyTokensSpent: state.accuracyTokensSpent + 1,
-    };
-
-    // Shortblades: spending an Accuracy Token can push into a new crit tier with bonus damage or healing!
-    const nextCrit = effectiveCritForState(nextState);
-    if (nextCrit && nextCrit !== prevCrit) {
-        if (nextCrit.bonusDamage && !nextState.bonusCritDamage) {
-            const critRoll = await new Roll(nextCrit.bonusDamage).evaluate();
-            nextState.bonusCritDamage = critRoll.total ?? 0;
-            nextState.bonusCritDice = extractDice(critRoll);
-        }
-        if (nextCrit.poiseGain) {
-            await attacker.update({ "system.poise.value": (attacker.system as unknown as CharacterModel).poise.value + nextCrit.poiseGain } as never);
-            nextState.poiseCost += nextCrit.poiseGain;
-        }
-        if (nextCrit.heal && !nextState.critHealResult) {
-            const healRoll = await new Roll(nextCrit.heal).evaluate();
-            nextState.critHealResult = healRoll.total ?? 0;
-            const cur = attacker.system as unknown as CharacterModel;
-            await attacker.update({
-                "system.health.value": Math.min(cur.health.max, cur.health.value + nextState.critHealResult),
-            } as never);
-        }
-    }
-
-    const extraUndo: UndoRecord = {
-        actorChanges: [
-            {
-                actorUuid: attacker.uuid!,
-                accuracyTokensDelta: -1,
-                ...(nextCrit && nextCrit !== prevCrit && nextCrit.poiseGain ? { poiseDelta: nextCrit.poiseGain } : {}),
-            },
-        ],
-    };
-
-    const mergedUndo = mergeUndo(getUndo(message), extraUndo);
-    await message.update({
-        content: renderMoveCardHtml(nextState),
-        [`flags.${SYSTEM_ID}.moveCard`]: nextState,
-        [`flags.${SYSTEM_ID}.undo`]: mergedUndo,
-    } as never);
+    return null;
 }
 
-/** Spend 1 Armor Token from a defending actor against an existing Move card (+1 AC vs this attack). */
-export async function spendArmorTokenOnCard(messageId: string, targetActorUuid: string): Promise<void> {
-    const message = game.messages?.get(messageId) as ChatMessage.Implementation | undefined;
-    if (!message || isUndone(message)) return;
-    const flags = (message.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
-    const state = flags?.moveCard as MoveCardState | undefined;
-    if (!state) return;
+/** GM-serialized Accuracy Token spend on an existing Move card. */
+export function spendAccuracyTokenOnCard(messageId: string): Promise<void> {
+    return enqueueCardOp(messageId, async () => {
+        const message = game.messages?.get(messageId) as ChatMessage.Implementation | undefined;
+        if (!message || isUndone(message)) return;
+        const flags = (message.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+        const state = flags?.moveCard as MoveCardState | undefined;
+        if (!state) return;
 
-    const target = (await fromUuid(targetActorUuid)) as Actor.Implementation | null;
-    if (!target) return;
+        const attacker = (await fromUuid(state.actorUuid)) as Actor.Implementation | null;
+        if (!attacker) return;
 
-    const sys = target.system as unknown as CharacterModel;
-    if (sys.tokens.armor <= 0) {
-        ui.notifications?.warn(`${target.name} has no Armor Tokens to spend.`);
-        return;
-    }
+        const sys = attacker.system as unknown as CharacterModel;
+        if (sys.tokens.accuracy <= 0) {
+            ui.notifications?.warn(`${attacker.name} has no Accuracy Tokens to spend.`);
+            return;
+        }
 
-    await target.update({ "system.tokens.armor": sys.tokens.armor - 1 } as never);
+        const prevCrit = effectiveCritForState(state);
+        const nextState: MoveCardState = {
+            ...state,
+            accuracyTokensSpent: state.accuracyTokensSpent + 1,
+        };
+        const nextCrit = effectiveCritForState(nextState);
 
-    const spends = state.armorTokenSpends.map(([u, n, c]): [string, string, number] => [u, n, c]);
-    const existing = spends.find(([u]) => u === target.uuid);
-    if (existing) existing[2] += 1;
-    else spends.push([target.uuid!, target.name ?? "Target", 1]);
+        const actorUpdate: Record<string, unknown> = {
+            "system.tokens.accuracy": sys.tokens.accuracy - 1,
+        };
+        const undoDelta: ActorUndoDelta = {
+            actorUuid: attacker.uuid!,
+            accuracyTokensDelta: -1,
+        };
 
-    const nextState: MoveCardState = { ...state, armorTokenSpends: spends };
-    const mergedUndo = mergeUndo(getUndo(message), {
-        actorChanges: [{ actorUuid: target.uuid!, armorTokensDelta: -1 }],
+        // Shortblades crit-tier upgrade: apply ONLY the incremental difference from prevCrit -> nextCrit.
+        if (nextCrit && nextCrit !== prevCrit) {
+            if (nextCrit.bonusDamage && nextCrit.bonusDamage !== prevCrit?.bonusDamage) {
+                const critRoll = await new Roll(nextCrit.bonusDamage).evaluate();
+                nextState.bonusCritDamage = critRoll.total ?? 0;
+                nextState.bonusCritDice = extractDice(critRoll);
+            } else if (!nextCrit.bonusDamage && prevCrit?.bonusDamage) {
+                nextState.bonusCritDamage = 0;
+                nextState.bonusCritDice = [];
+            }
+
+            const poiseDiff = (nextCrit.poiseGain ?? 0) - (prevCrit?.poiseGain ?? 0);
+            if (poiseDiff !== 0) {
+                actorUpdate["system.poise.value"] = sys.poise.value + poiseDiff;
+                undoDelta.poiseDelta = poiseDiff;
+                nextState.poiseCost += poiseDiff;
+            }
+
+            if (nextCrit.heal && nextCrit.heal !== prevCrit?.heal) {
+                const healRoll = await new Roll(nextCrit.heal).evaluate();
+                const healVal = healRoll.total ?? 0;
+                const nextHealth = Math.min(sys.health.max, sys.health.value + healVal);
+                const actualHeal = nextHealth - sys.health.value;
+                nextState.critHealResult = (nextState.critHealResult ?? 0) + healVal;
+                if (actualHeal !== 0) {
+                    actorUpdate["system.health.value"] = nextHealth;
+                    undoDelta.healthDelta = actualHeal;
+                }
+            }
+        }
+
+        await attacker.update(actorUpdate as never);
+
+        const mergedUndo = mergeUndo(getUndo(message), { actorChanges: [undoDelta] });
+        await message.update({
+            content: renderMoveCardHtml(nextState),
+            [`flags.${SYSTEM_ID}.moveCard`]: nextState,
+            [`flags.${SYSTEM_ID}.undo`]: mergedUndo,
+        } as never);
     });
+}
 
-    await message.update({
-        content: renderMoveCardHtml(nextState),
-        [`flags.${SYSTEM_ID}.moveCard`]: nextState,
-        [`flags.${SYSTEM_ID}.undo`]: mergedUndo,
-    } as never);
+/** GM-serialized Armor Token spend by a defender against an existing Move card (+1 AC vs this attack). */
+export function spendArmorTokenOnCard(messageId: string, targetActorUuid: string): Promise<void> {
+    return enqueueCardOp(messageId, async () => {
+        const message = game.messages?.get(messageId) as ChatMessage.Implementation | undefined;
+        if (!message || isUndone(message)) return;
+        const flags = (message.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+        const state = flags?.moveCard as MoveCardState | undefined;
+        if (!state) return;
+
+        const target = (await fromUuid(targetActorUuid)) as Actor.Implementation | null;
+        if (!target) return;
+
+        const sys = target.system as unknown as CharacterModel;
+        if (sys.tokens.armor <= 0) {
+            ui.notifications?.warn(`${target.name} has no Armor Tokens to spend.`);
+            return;
+        }
+
+        await target.update({ "system.tokens.armor": sys.tokens.armor - 1 } as never);
+
+        const spends = state.armorTokenSpends.map(([u, n, c]): [string, string, number] => [u, n, c]);
+        const existing = spends.find(([u]) => u === target.uuid);
+        if (existing) existing[2] += 1;
+        else spends.push([target.uuid!, target.name ?? "Target", 1]);
+
+        const nextState: MoveCardState = { ...state, armorTokenSpends: spends };
+        const mergedUndo = mergeUndo(getUndo(message), {
+            actorChanges: [{ actorUuid: target.uuid!, armorTokensDelta: -1 }],
+        });
+
+        await message.update({
+            content: renderMoveCardHtml(nextState),
+            [`flags.${SYSTEM_ID}.moveCard`]: nextState,
+            [`flags.${SYSTEM_ID}.undo`]: mergedUndo,
+        } as never);
+    });
 }
 
 async function handleCardAction(message: ChatMessage.Implementation, button: HTMLElement, event: MouseEvent): Promise<void> {
@@ -160,6 +210,10 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
     const flags = (message.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
 
     if (action === "rerollSkill") {
+        if (flags?.rerolled) {
+            ui.notifications?.info("This roll has already been rerolled; use the latest card to reroll again.");
+            return;
+        }
         const sc = flags?.skillCard as SkillCardFlags | undefined;
         if (!sc) return;
         const actor = (await fromUuid(sc.actorUuid)) as Actor.Implementation | null;
@@ -168,6 +222,8 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
             ui.notifications?.warn(`Only ${actor.name}'s owner or the GM can reroll.`);
             return;
         }
+        // Mark the parent card superseded before posting the child so earlier cards can't dodge escalating Poise costs.
+        await message.update({ [`flags.${SYSTEM_ID}.rerolled`]: true } as never);
         const cost = rerollPoiseCost(sc.rerollCount);
         const sys = actor.system as unknown as CharacterModel;
         await actor.update({ "system.poise.value": sys.poise.value - cost } as never);
@@ -175,25 +231,28 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
             actor,
             sc.skillKey,
             { mode: sc.mode, dieMod: sc.dieMod, rerollCount: sc.rerollCount + 1 },
-            { poiseSpent: cost },
+            { poiseSpent: cost, parentMessageId: message.id! },
         );
         return;
     }
 
     if (action === "spendAccuracyToken") {
-        await spendAccuracyTokenOnCard(message);
+        const state = flags?.moveCard as MoveCardState | undefined;
+        if (!state) return;
+        const attacker = (await fromUuid(state.actorUuid)) as Actor.Implementation | null;
+        if (!attacker) return;
+        if (!attacker.isOwner && !game.user?.isGM) {
+            ui.notifications?.warn(`Only ${attacker.name}'s owner or the GM can spend their Accuracy Tokens.`);
+            return;
+        }
+        await requestSpendCardAccuracyToken(message.id!);
         return;
     }
 
     if (action === "spendArmorToken") {
-        const targets = resolveTargetActors();
-        const defender = targets[0] ?? (game.user?.character as Actor.Implementation | null);
+        const defender = resolveOwnedDefender();
         if (!defender) {
-            ui.notifications?.warn("Select or target a character to spend an Armor Token.");
-            return;
-        }
-        if (!defender.isOwner && !game.user?.isGM) {
-            ui.notifications?.warn(`You don't own ${defender.name}.`);
+            ui.notifications?.warn("Select or target a character you own to spend an Armor Token.");
             return;
         }
         await requestSpendCardArmorToken(message.id!, defender.uuid!);
@@ -248,18 +307,11 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
                 });
             }
             if (sc.healHealth || sc.healPoise) {
-                await requestDelta(target, {
-                    healthDelta: sc.healHealth ?? 0,
-                    poiseDelta: sc.healPoise ?? 0,
+                await requestRecovery(target, {
+                    sourceName: sc.spellName,
+                    health: sc.healHealth ?? 0,
+                    poise: sc.healPoise ?? 0,
                 });
-                ui.notifications?.info(
-                    `${target.name}: ${[
-                        sc.healHealth ? `+${sc.healHealth} Health` : "",
-                        sc.healPoise ? `+${sc.healPoise} Poise` : "",
-                    ]
-                        .filter(Boolean)
-                        .join(", ")}`,
-                );
             }
         }
     }
@@ -267,13 +319,23 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
 
 export function registerChatListeners(): void {
     Hooks.on("renderChatMessageHTML", (message: ChatMessage.Implementation, html: HTMLElement) => {
-        // Hide undo button for users who neither own the message nor are GM
+        const flags = (message.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+        const requesterId = flags?.requesterId as string | undefined;
+        const canUndo = Boolean(game.user?.isGM || message.isAuthor || (requesterId && requesterId === game.user?.id));
+
         const undoBtn = html.querySelector<HTMLElement>('[data-card-action="undo"], [data-action="undo"]');
-        if (undoBtn && !game.user?.isGM && !message.isAuthor) {
+        if (undoBtn && !canUndo) {
             undoBtn.remove();
         }
         if (isUndone(message)) {
             html.querySelector(".pl-card")?.classList.add("pl-undone");
+        }
+        if (flags?.rerolled) {
+            const rerollBtn = html.querySelector<HTMLButtonElement>('[data-card-action="rerollSkill"]');
+            if (rerollBtn) {
+                rerollBtn.disabled = true;
+                rerollBtn.title = "Already rerolled — use the latest card to reroll again.";
+            }
         }
 
         for (const el of html.querySelectorAll<HTMLElement>("[data-card-action], [data-action='undo']")) {

@@ -5,10 +5,10 @@
  * - Publicly, `combat.flags["painted-lands"].readyList` holds only `{ combatantId, name, poise }[]` so everyone
  *   sees who is Ready and at what Poise, without seeing anyone's chosen action.
  * - Secret actions are relayed to the active GM via socket and stored in a GM-only `user`-scoped setting
- *   (`secretPlans`), which Foundry never broadcasts to other clients. Each player also keeps their own local draft
- *   in memory so they can see/revise what they locked in.
- * - When the GM clicks "Reveal Round", all queued actions are sorted by Poise descending, initiatives are synced,
- *   a Poise-sorted Combat Round table is posted to chat, and the round queue is cleared.
+ *   (`secretPlans`), which Foundry never broadcasts to other clients. Each player also keeps their own local
+ *   submission keyed by `${combatId}:${round}:${combatantId}` so stale plans from earlier rounds never bleed over.
+ * - All GM mutations (record, clear, reveal, purge) run through one serialized queue so simultaneous lock-ins and
+ *   reveals never race.
  */
 import { BASIC_ACTIONS, SYSTEM_ID } from "../config.ts";
 import { esc } from "../chat/html.ts";
@@ -38,8 +38,11 @@ interface StoredSecretPlan {
     moveId?: string;
 }
 
-/** Local-client memory of what this user submitted per combatantId, so players see their own locked-in text. */
+/** Local-client memory keyed by `${combatId}:${round}:${combatantId}` so players see their own locked-in text for the current round only. */
 const localSubmitted = new Map<string, string>();
+function localKey(combatId: string, round: number, combatantId: string): string {
+    return `${combatId}:${round}:${combatantId}`;
+}
 
 export function registerBlindPlanningSettings(): void {
     game.settings?.register(SYSTEM_ID as never, SETTING_KEY as never, {
@@ -68,9 +71,9 @@ function readyListOf(combat: Combat): ReadyEntry[] {
     return Array.isArray(list) ? (list as ReadyEntry[]) : [];
 }
 
-/** Serialize GM-side plan mutations so simultaneous player Lock-Ins never race on readyList/secretPlans. */
-let gmPlanQueue: Promise<void> = Promise.resolve();
-function enqueueGmPlan(fn: () => Promise<void>): Promise<void> {
+/** Serialize ALL GM-side plan mutations (record, clear, reveal, purge) so concurrent lock-ins and reveals never race. */
+let gmPlanQueue: Promise<unknown> = Promise.resolve();
+function enqueueGmPlan<T>(fn: () => Promise<T>): Promise<T> {
     const next = gmPlanQueue.then(fn, fn);
     gmPlanQueue = next.catch(() => {});
     return next;
@@ -93,7 +96,6 @@ export function gmRecordPlan(payload: PlanSubmitPayload): Promise<void> {
         ready.push({ combatantId: payload.combatantId, name: payload.name, poise: payload.poise });
         await combat.update({ [`flags.${SYSTEM_ID}.readyList`]: ready } as never);
 
-        // Public Ready banner (without leaking the action), matching Roll20's "<Entity> is Ready | Poise: <N>".
         const html = `
             <div class="pl-card pl-ready-card">
                 <header class="pl-card-header">
@@ -124,73 +126,78 @@ export function gmClearPlan(payload: PlanClearPayload): Promise<void> {
 }
 
 /** GM-side cleanup when a combat is deleted. */
-export async function gmPurgeCombatPlans(combatId: string): Promise<void> {
-    if (!game.user?.isGM) return;
-    const remaining = readGmPlans().filter((p) => p.combatId !== combatId);
-    await writeGmPlans(remaining);
+export function gmPurgeCombatPlans(combatId: string): Promise<void> {
+    return enqueueGmPlan(async () => {
+        if (!game.user?.isGM) return;
+        const remaining = readGmPlans().filter((p) => p.combatId !== combatId);
+        await writeGmPlans(remaining);
+    });
 }
 
-/** GM-side reveal: sort all queued actions by Poise descending, sync initiatives, post round table, and clear queue. */
-export async function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.Implementation | null> {
-    if (!game.user?.isGM) return null;
-    const round = combat.round || 1;
-    const allPlans = readGmPlans();
-    const roundPlans = allPlans
-        .filter((p) => p.combatId === combat.id && p.round === round)
-        .sort((a, b) => b.poise - a.poise);
+/** GM-side reveal: sort all queued actions by Poise descending, sync initiatives if at start of round, post round table, and clear queue. */
+export function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.Implementation | null> {
+    return enqueueGmPlan(async () => {
+        if (!game.user?.isGM) return null;
+        const round = combat.round || 1;
+        const allPlans = readGmPlans();
+        const roundPlans = allPlans
+            .filter((p) => p.combatId === combat.id && p.round === round)
+            .sort((a, b) => b.poise - a.poise);
 
-    if (!roundPlans.length) {
-        ui.notifications?.warn("No actions have been queued for this round yet.");
-        return null;
-    }
+        if (!roundPlans.length) {
+            ui.notifications?.warn("No actions have been queued for this round yet.");
+            return null;
+        }
 
-    // Sync initiatives to each combatant's queued Poise (highest goes first).
-    const initUpdates = roundPlans
-        .filter((p) => combat.combatants.has(p.combatantId))
-        .map((p) => ({ _id: p.combatantId, initiative: p.poise }));
-    if (initUpdates.length) {
-        await combat.updateEmbeddedDocuments("Combatant", initUpdates as never);
-    }
+        // Only re-sort turn order at the start of a round (turn === 0 or not yet started) so mid-round reveals don't let anyone act twice.
+        if (!combat.started || (combat.turn ?? 0) === 0) {
+            const initUpdates = roundPlans
+                .filter((p) => combat.combatants.has(p.combatantId))
+                .map((p) => ({ _id: p.combatantId, initiative: p.poise }));
+            if (initUpdates.length) {
+                await combat.updateEmbeddedDocuments("Combatant", initUpdates as never);
+            }
+        }
 
-    const rows = roundPlans
-        .map(
-            (p) => `
-            <tr>
-                <td class="pl-reveal-entity">${esc(p.name)}</td>
-                <td class="pl-reveal-poise">${p.poise}</td>
-                <td class="pl-reveal-action">${esc(p.actionText)}</td>
-            </tr>`,
-        )
-        .join("");
+        const rows = roundPlans
+            .map(
+                (p) => `
+                <tr>
+                    <td class="pl-reveal-entity">${esc(p.name)}</td>
+                    <td class="pl-reveal-poise">${p.poise}</td>
+                    <td class="pl-reveal-action">${esc(p.actionText)}</td>
+                </tr>`,
+            )
+            .join("");
 
-    const html = `
-        <div class="pl-card pl-reveal-card">
-            <header class="pl-card-header">
-                <span class="pl-card-title">Combat Round ${round} — Actions Revealed</span>
-                <span class="pl-badge">${roundPlans.length} Ready</span>
-            </header>
-            <div class="pl-card-body">
-                <table class="pl-reveal-table">
-                    <thead>
-                        <tr>
-                            <th>Combatant</th>
-                            <th>Poise</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>${rows}</tbody>
-                </table>
+        const html = `
+            <div class="pl-card pl-reveal-card">
+                <header class="pl-card-header">
+                    <span class="pl-card-title">Combat Round ${round} — Actions Revealed</span>
+                    <span class="pl-badge">${roundPlans.length} Ready</span>
+                </header>
+                <div class="pl-card-body">
+                    <table class="pl-reveal-table">
+                        <thead>
+                            <tr>
+                                <th>Combatant</th>
+                                <th>Poise</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>
             </div>
-        </div>
-    `;
+        `;
 
-    // Clear this round's secret plans and public ready list.
-    const remaining = allPlans.filter((p) => !(p.combatId === combat.id && p.round === round));
-    await writeGmPlans(remaining);
-    await combat.update({ [`flags.${SYSTEM_ID}.readyList`]: [] } as never);
-    for (const p of roundPlans) localSubmitted.delete(p.combatantId);
+        const remaining = allPlans.filter((p) => !(p.combatId === combat.id && p.round === round));
+        await writeGmPlans(remaining);
+        await combat.update({ [`flags.${SYSTEM_ID}.readyList`]: [] } as never);
+        for (const p of roundPlans) localSubmitted.delete(localKey(combat.id!, round, p.combatantId));
 
-    return (await ChatMessage.create({ content: html } as never)) as ChatMessage.Implementation;
+        return (await ChatMessage.create({ content: html } as never)) as ChatMessage.Implementation;
+    });
 }
 
 /* -------------------------------------------- */
@@ -276,7 +283,10 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
                     }
                 }
 
-                const ownPlan = gmPlans.get(c.id!)?.actionText ?? localSubmitted.get(c.id!) ?? "";
+                const ownPlan = ready
+                    ? (gmPlans.get(c.id!)?.actionText ?? localSubmitted.get(localKey(combat.id!, round, c.id!)) ?? "")
+                    : "";
+                const matchesPreset = Boolean(ownPlan && choices.some((ch) => ch.value === ownPlan));
 
                 return {
                     combatantId: c.id!,
@@ -286,10 +296,13 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
                     ready,
                     isOwner,
                     choices,
-                    ownPlan,
+                    selectedPreset: matchesPreset ? ownPlan : "",
+                    customText: matchesPreset ? "" : ownPlan,
                 };
             })
             .sort((a, b) => b.poise - a.poise);
+
+        const midRound = Boolean(combat.started && (combat.turn ?? 0) > 0);
 
         return {
             ...context,
@@ -297,11 +310,24 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
             combatId: combat.id,
             round,
             started: combat.started,
+            midRound,
             isGM: Boolean(game.user?.isGM),
             readyCount: readyMap.size,
             totalCount: rows.length,
             rows,
         } as never;
+    }
+
+    protected override async _onRender(context: never, options: never): Promise<void> {
+        await super._onRender(context, options);
+        // Picking a preset from the dropdown clears customAction so the dropdown choice isn't silently overridden by old custom text.
+        for (const select of this.element.querySelectorAll<HTMLSelectElement>('select[name="presetAction"]')) {
+            select.addEventListener("change", () => {
+                if (!select.value) return;
+                const custom = select.closest(".pl-planning-row")?.querySelector<HTMLInputElement>('input[name="customAction"]');
+                if (custom) custom.value = "";
+            });
+        }
     }
 
     static async #onLockIn(this: BlindPlanningApp, _event: PointerEvent, target: HTMLElement): Promise<void> {
@@ -322,11 +348,12 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
             return;
         }
 
+        const round = combat.round || 1;
         const sys = actor.system as unknown as CharacterModel;
-        localSubmitted.set(combatantId, actionText);
+        localSubmitted.set(localKey(combat.id!, round, combatantId), actionText);
         await requestPlanSubmit({
             combatId: combat.id!,
-            round: combat.round || 1,
+            round,
             combatantId,
             actorUuid: actor.uuid ?? "",
             name: combatant.name ?? actor.name ?? "Combatant",
@@ -341,10 +368,11 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
         if (!combat) return;
         const combatantId = target.closest<HTMLElement>("[data-combatant-id]")?.dataset.combatantId;
         if (!combatantId) return;
-        localSubmitted.delete(combatantId);
+        const round = combat.round || 1;
+        localSubmitted.delete(localKey(combat.id!, round, combatantId));
         await requestPlanClear({
             combatId: combat.id!,
-            round: combat.round || 1,
+            round,
             combatantId,
         });
         this.refresh();
@@ -360,22 +388,27 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
     static async #onSyncPoise(this: BlindPlanningApp): Promise<void> {
         const combat = activeCombat();
         if (!combat) return;
+        if (combat.started && (combat.turn ?? 0) > 0) {
+            ui.notifications?.warn("Turn order is fixed for the round once turns have begun.");
+            return;
+        }
         await combat.syncPoiseInitiatives();
         this.refresh();
     }
 
     registerHooks(): void {
         const refresh = () => this.refresh();
-        for (const hook of [
-            "updateCombat",
-            "deleteCombat",
-            "createCombatant",
-            "updateCombatant",
-            "deleteCombatant",
-            "updateActor",
-        ]) {
+        for (const hook of ["updateCombat", "deleteCombat", "createCombatant", "updateCombatant", "deleteCombatant"]) {
             Hooks.on(hook as never, refresh as never);
         }
+        // Only refresh on actor updates that actually touch Poise of a combatant in the active combat,
+        // avoiding wiping half-typed drafts when unrelated actors change.
+        Hooks.on("updateActor" as never, ((actor: Actor.Implementation, changed: Record<string, unknown>) => {
+            const combat = activeCombat();
+            if (!combat || !this.rendered) return;
+            if (!combat.combatants.some((c) => c.actor?.id === actor.id)) return;
+            if (foundry.utils.hasProperty(changed, "system.poise")) this.refresh();
+        }) as never);
     }
 }
 

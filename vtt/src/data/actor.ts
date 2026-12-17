@@ -56,12 +56,12 @@ function defineCharacterSchema() {
         specialPosition: text(),
         skills: new fields.SchemaField({
             vagabond: new fields.SchemaField({
-                vigor: new fields.NumberField({ required: true, nullable: false, integer: true, min: 1, max: 6, initial: 3 }),
-                finesse: new fields.NumberField({ required: true, nullable: false, integer: true, min: 1, max: 6, initial: 3 }),
-                intellect: new fields.NumberField({ required: true, nullable: false, integer: true, min: 1, max: 6, initial: 3 }),
-                judgment: new fields.NumberField({ required: true, nullable: false, integer: true, min: 1, max: 6, initial: 3 }),
-                allure: new fields.NumberField({ required: true, nullable: false, integer: true, min: 1, max: 6, initial: 3 }),
-                edge: new fields.NumberField({ required: true, nullable: false, integer: true, min: 1, max: 6, initial: 3 }),
+                vigor: new fields.NumberField({ required: true, nullable: false, integer: true, min: 2, max: 5, initial: 3 }),
+                finesse: new fields.NumberField({ required: true, nullable: false, integer: true, min: 2, max: 5, initial: 3 }),
+                intellect: new fields.NumberField({ required: true, nullable: false, integer: true, min: 2, max: 5, initial: 3 }),
+                judgment: new fields.NumberField({ required: true, nullable: false, integer: true, min: 2, max: 5, initial: 3 }),
+                allure: new fields.NumberField({ required: true, nullable: false, integer: true, min: 2, max: 5, initial: 3 }),
+                edge: new fields.NumberField({ required: true, nullable: false, integer: true, min: 2, max: 5, initial: 3 }),
             }),
             weapon: new fields.SchemaField({
                 longblades: new fields.NumberField({ required: true, nullable: false, integer: true, min: 1, max: 50, initial: 1 }),
@@ -97,21 +97,36 @@ export interface CharacterBonuses {
     damageDice: number;
     /** Flat reduction applied to incoming hit damage. */
     damageReduction: number;
-    /** Modifier applied to Poise when combat begins (e.g. -15 from Heavy Armor). */
+    /** Modifier applied to Poise when combat begins (e.g. -15 from Heavy Armor, -10 from Light Armor). */
     combatStartPoise: number;
+    /** Accuracy tokens gained at the beginning of combat. */
+    combatStartAccuracyTokens: number;
+    /** Armor (block) tokens gained at the beginning of combat (e.g. +1 from Shield). */
+    combatStartArmorTokens: number;
 }
 
 export class CharacterModel extends foundry.abstract.TypeDataModel<
     ReturnType<typeof defineCharacterSchema>,
     Actor.Implementation
 > {
-    bonuses: CharacterBonuses = { ac: 0, attack: 0, damageFlat: 0, damageDice: 0, damageReduction: 0, combatStartPoise: 0 };
+    bonuses: CharacterBonuses = {
+        ac: 0,
+        attack: 0,
+        damageFlat: 0,
+        damageDice: 0,
+        damageReduction: 0,
+        combatStartPoise: 0,
+        combatStartAccuracyTokens: 0,
+        combatStartArmorTokens: 0,
+    };
     ac = 6;
     attackBonus = 0;
     damageBonus = 0;
     damageDiceBonus = 0;
     damageReduction = 0;
     combatStartPoiseMod = 0;
+    combatStartAccuracyTokens = 0;
+    combatStartArmorTokens = 0;
     effectiveArmorTier: ArmorTierKey = "none";
     effectiveMounted = false;
     totalTokens = 0;
@@ -124,7 +139,16 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
     }
 
     override prepareBaseData(): void {
-        this.bonuses = { ac: 0, attack: 0, damageFlat: 0, damageDice: 0, damageReduction: 0, combatStartPoise: 0 };
+        this.bonuses = {
+            ac: 0,
+            attack: 0,
+            damageFlat: 0,
+            damageDice: 0,
+            damageReduction: 0,
+            combatStartPoise: 0,
+            combatStartAccuracyTokens: 0,
+            combatStartArmorTokens: 0,
+        };
         const clamped = clampTokens(this.tokens);
         this.tokens.accuracy = clamped.accuracy;
         this.tokens.armor = clamped.armor;
@@ -140,6 +164,8 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
         let equipDamageDice = 0;
         let equipDR = 0;
         let equipStartPoise = 0;
+        let equipStartAcc = 0;
+        let equipStartArm = 0;
         let hasEquippedMount = false;
         let mainCat: WeaponSkillKey | "" = "";
         let offCat: WeaponSkillKey | "" = "";
@@ -155,6 +181,8 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
             equipDamageDice += eq.damageDiceMod || 0;
             equipDR += eq.damageReduction || 0;
             equipStartPoise += eq.combatStartPoiseMod || 0;
+            equipStartAcc += eq.combatStartAccuracyTokens || 0;
+            equipStartArm += eq.combatStartArmorTokens || 0;
             if (eq.slot === "armor" && eq.armorTier && eq.armorTier in ARMOR_TIERS) {
                 armorFromItem = eq.armorTier as ArmorTierKey;
             }
@@ -167,13 +195,15 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
         }
 
         this.effectiveArmorTier = armorFromItem ?? (this.armorTier as ArmorTierKey);
-        const baseAc = ARMOR_TIERS[this.effectiveArmorTier]?.ac ?? 6;
-        this.ac = baseAc + equipAc + this.bonuses.ac;
+        const tierSpec = ARMOR_TIERS[this.effectiveArmorTier] ?? ARMOR_TIERS.none;
+        this.ac = tierSpec.ac + equipAc + this.bonuses.ac;
         this.attackBonus = equipAttack + this.bonuses.attack;
         this.damageBonus = equipDamage + this.bonuses.damageFlat;
         this.damageDiceBonus = equipDamageDice + this.bonuses.damageDice;
-        this.damageReduction = Math.max(0, equipDR + this.bonuses.damageReduction);
-        this.combatStartPoiseMod = equipStartPoise + this.bonuses.combatStartPoise;
+        this.damageReduction = Math.max(0, tierSpec.damageReduction + equipDR + this.bonuses.damageReduction);
+        this.combatStartPoiseMod = tierSpec.combatStartPoiseMod + equipStartPoise + this.bonuses.combatStartPoise;
+        this.combatStartAccuracyTokens = Math.max(0, equipStartAcc + this.bonuses.combatStartAccuracyTokens);
+        this.combatStartArmorTokens = Math.max(0, equipStartArm + this.bonuses.combatStartArmorTokens);
         this.effectiveMounted = Boolean(this.mounted || hasEquippedMount);
         this.mainhandWeapon = mainCat;
         this.dualWielding = Boolean(mainCat && offCat && mainCat === offCat);
@@ -188,6 +218,8 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
             ac: this.ac,
             damageReduction: this.damageReduction,
             combatStartPoiseMod: this.combatStartPoiseMod,
+            combatStartAccuracyTokens: this.combatStartAccuracyTokens,
+            combatStartArmorTokens: this.combatStartArmorTokens,
             attackBonus: this.attackBonus,
             damageBonus: this.damageBonus,
             damageDiceBonus: this.damageDiceBonus,

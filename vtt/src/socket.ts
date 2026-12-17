@@ -1,13 +1,18 @@
 /**
- * Socket relay so players can apply hits, spend tokens on behalf of targets, undo messages, or submit secret
- * blind-planning actions even when they don't own the target document.
+ * Socket relay so players can apply hits/recovery, spend Accuracy/Armor Tokens on any card, undo messages, or
+ * submit secret blind-planning actions even when they don't own the target actor or ChatMessage.
  *
  * Trust model: table of friends. The active GM executes relayed requests on behalf of players.
  */
 import { SYSTEM_ID } from "./config.ts";
 import { performUndo } from "./chat/undo.ts";
 import { deleteExisting } from "./documents/delete-existing.ts";
-import { applyActorDelta, applyHitToActor, type ActorDeltaPayload, type HitPayload } from "./effects/apply.ts";
+import {
+    applyHitToActor,
+    applyRecoveryToActor,
+    type HitPayload,
+    type RecoveryPayload,
+} from "./effects/apply.ts";
 
 const CHANNEL = `system.${SYSTEM_ID}` as const;
 
@@ -30,29 +35,32 @@ export interface PlanClearPayload {
 
 type SocketPacket =
     | { type: "hit"; actorUuid: string; payload: HitPayload }
-    | { type: "delta"; actorUuid: string; payload: ActorDeltaPayload }
+    | { type: "recovery"; actorUuid: string; payload: RecoveryPayload }
     | { type: "undo"; messageId: string }
     | { type: "deleteEffect"; effectUuid: string }
     | { type: "planSubmit"; payload: PlanSubmitPayload }
     | { type: "planClear"; payload: PlanClearPayload }
+    | { type: "spendCardAccuracyToken"; messageId: string }
     | { type: "spendCardArmorToken"; messageId: string; targetActorUuid: string };
 
 /** Run a hit application locally if we own the actor, otherwise relay to the active GM. */
 export async function requestHit(actor: Actor.Implementation, payload: HitPayload): Promise<void> {
-    if (actor.isOwner) return applyHitToActor(actor, payload);
-    return emitToGM({ type: "hit", actorUuid: actor.uuid!, payload });
+    const withRequester: HitPayload = { ...payload, requesterId: payload.requesterId ?? game.user?.id ?? undefined };
+    if (actor.isOwner) return applyHitToActor(actor, withRequester);
+    return emitToGM({ type: "hit", actorUuid: actor.uuid!, payload: withRequester });
 }
 
-export async function requestDelta(actor: Actor.Implementation, payload: ActorDeltaPayload): Promise<void> {
-    if (actor.isOwner) {
-        await applyActorDelta(actor, payload);
-        return;
-    }
-    return emitToGM({ type: "delta", actorUuid: actor.uuid!, payload });
+export async function requestRecovery(actor: Actor.Implementation, payload: RecoveryPayload): Promise<void> {
+    const withRequester: RecoveryPayload = { ...payload, requesterId: payload.requesterId ?? game.user?.id ?? undefined };
+    if (actor.isOwner) return applyRecoveryToActor(actor, withRequester);
+    return emitToGM({ type: "recovery", actorUuid: actor.uuid!, payload: withRequester });
 }
 
 export async function requestUndo(message: ChatMessage.Implementation): Promise<void> {
-    if (game.user?.isGM) return performUndo(message);
+    if (game.user?.isGM) {
+        const { enqueueCardOp } = await import("./chat/card.ts");
+        return enqueueCardOp(message.id!, () => performUndo(message));
+    }
     return emitToGM({ type: "undo", messageId: message.id! });
 }
 
@@ -77,6 +85,16 @@ export async function requestPlanClear(payload: PlanClearPayload): Promise<void>
         return;
     }
     return emitToGM({ type: "planClear", payload });
+}
+
+/** Route Accuracy Token card spends through the GM so concurrent Accuracy + Armor spends serialize cleanly and message ownership never fails. */
+export async function requestSpendCardAccuracyToken(messageId: string): Promise<void> {
+    if (game.user?.isGM) {
+        const { spendAccuracyTokenOnCard } = await import("./chat/card.ts");
+        await spendAccuracyTokenOnCard(messageId);
+        return;
+    }
+    return emitToGM({ type: "spendCardAccuracyToken", messageId });
 }
 
 export async function requestSpendCardArmorToken(messageId: string, targetActorUuid: string): Promise<void> {
@@ -106,14 +124,17 @@ export function registerSocket(): void {
                     if (actor) await applyHitToActor(actor, packet.payload);
                     return;
                 }
-                case "delta": {
+                case "recovery": {
                     const actor = (await fromUuid(packet.actorUuid)) as Actor.Implementation | null;
-                    if (actor) await applyActorDelta(actor, packet.payload);
+                    if (actor) await applyRecoveryToActor(actor, packet.payload);
                     return;
                 }
                 case "undo": {
                     const msg = game.messages?.get(packet.messageId) as ChatMessage.Implementation | undefined;
-                    if (msg) await performUndo(msg);
+                    if (msg) {
+                        const { enqueueCardOp } = await import("./chat/card.ts");
+                        await enqueueCardOp(msg.id!, () => performUndo(msg));
+                    }
                     return;
                 }
                 case "deleteEffect": {
@@ -129,6 +150,11 @@ export function registerSocket(): void {
                 case "planClear": {
                     const { gmClearPlan } = await import("./apps/blind-planning.ts");
                     await gmClearPlan(packet.payload);
+                    return;
+                }
+                case "spendCardAccuracyToken": {
+                    const { spendAccuracyTokenOnCard } = await import("./chat/card.ts");
+                    await spendAccuracyTokenOnCard(packet.messageId);
                     return;
                 }
                 case "spendCardArmorToken": {

@@ -45,12 +45,20 @@
       <input type="number" name="system.acMod" value="{{system.acMod}}" />
     </label>
     <label class="pl-field">
-      <span>Hit Damage Reduction</span>
+      <span>Extra Hit DR <small class="pl-muted">(Heavy tier already gives 2)</small></span>
       <input type="number" name="system.damageReduction" value="{{system.damageReduction}}" min="0" />
     </label>
     <label class="pl-field">
-      <span>Combat Start Poise Mod</span>
+      <span>Extra Start Poise Mod <small class="pl-muted">(Light −10 / Heavy −15)</small></span>
       <input type="number" name="system.combatStartPoiseMod" value="{{system.combatStartPoiseMod}}" />
+    </label>
+    <label class="pl-field">
+      <span>Combat Start Acc Tokens</span>
+      <input type="number" name="system.combatStartAccuracyTokens" value="{{system.combatStartAccuracyTokens}}" min="0" max="3" />
+    </label>
+    <label class="pl-field">
+      <span>Combat Start Armor Tokens</span>
+      <input type="number" name="system.combatStartArmorTokens" value="{{system.combatStartArmorTokens}}" min="0" max="3" />
     </label>
     <label class="pl-field">
       <span>Attack Modifier</span>

@@ -93,7 +93,7 @@ export async function rollVagabondSkill(
     actor: Actor.Implementation,
     skillKey: VagabondSkillKey,
     options: SkillRollOptions,
-    { poiseSpent = 0 }: { poiseSpent?: number } = {},
+    { poiseSpent = 0, parentMessageId }: { poiseSpent?: number; parentMessageId?: string } = {},
 ): Promise<ChatMessage.Implementation> {
     const meta = VAGABOND_SKILLS[skillKey];
     const sys = actor.system as unknown as CharacterModel;
@@ -134,7 +134,12 @@ export async function rollVagabondSkill(
         .join("");
 
     const undo: UndoRecord | undefined =
-        poiseSpent > 0 ? { actorChanges: [{ actorUuid: actor.uuid!, poiseDelta: -poiseSpent }] } : undefined;
+        poiseSpent > 0 || parentMessageId
+            ? {
+                  actorChanges: poiseSpent > 0 ? [{ actorUuid: actor.uuid!, poiseDelta: -poiseSpent }] : [],
+                  ...(parentMessageId ? { restoreRerollMessageId: parentMessageId } : {}),
+              }
+            : undefined;
 
     const cardFlags: SkillCardFlags = {
         actorUuid: actor.uuid!,

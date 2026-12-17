@@ -1,4 +1,5 @@
 // Live in-browser tests for The Painted Lands (evaluated inside Foundry by scripts/live.ts).
+// IMPORTANT: Fixtures ONLY clean up documents they created (never unrelated world encounters or actors).
 
 const tests = [];
 function test(name, fn) {
@@ -43,7 +44,7 @@ async function fixture() {
         system: {
             health: { value: 40, max: 40 },
             poise: { value: 60 },
-            armorTier: "light",
+            armorTier: "none",
             skills: { vagabond: { vigor: 5, finesse: 4, intellect: 4, judgment: 3, allure: 3, edge: 2 } },
         },
     });
@@ -65,25 +66,45 @@ async function fixture() {
     const enemyTokDoc = tokDocs.find((t) => t.actorId === enemy.id);
     await until(() => canvas.tokens.get(heroTokDoc.id) && canvas.tokens.get(enemyTokDoc.id));
 
+    const createdCombats = [];
+    const extraActors = [];
+
     return {
         scene,
         hero,
         enemy,
         heroToken: canvas.tokens.get(heroTokDoc.id),
         enemyToken: canvas.tokens.get(enemyTokDoc.id),
+        async createCombat(data = {}) {
+            const c = await Combat.create({ scene: scene.id, ...data });
+            createdCombats.push(c);
+            return c;
+        },
+        trackActor(a) {
+            extraActors.push(a);
+            return a;
+        },
         async cleanup() {
-            for (const c of [...game.combats]) await c.delete();
+            for (const c of createdCombats) {
+                if (game.combats.has(c.id)) await c.delete();
+            }
             await hero.sheet?.close();
             await enemy.sheet?.close();
-            await hero.delete();
-            await enemy.delete();
-            await scene.delete();
+            for (const a of extraActors) {
+                await a.sheet?.close();
+                if (game.actors.has(a.id)) await a.delete();
+            }
+            if (game.actors.has(hero.id)) await hero.delete();
+            if (game.actors.has(enemy.id)) await enemy.delete();
+            if (game.scenes.has(scene.id)) await scene.delete();
         },
     };
 }
 
 function clickCard(message, action, { shift = false } = {}) {
-    const el = document.querySelector(`.chat-message[data-message-id="${message.id}"] [data-card-action="${action}"], .chat-message[data-message-id="${message.id}"] [data-action="${action}"]`);
+    const el = document.querySelector(
+        `.chat-message[data-message-id="${message.id}"] [data-card-action="${action}"], .chat-message[data-message-id="${message.id}"] [data-action="${action}"]`,
+    );
     assert(el, `button ${action} not found on message ${message.id}`);
     el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: shift }));
 }
@@ -97,16 +118,22 @@ test("compendium packs loaded (300 moves, 4 spells, 12 gear)", async () => {
     equal(equip.size, 12, "12 sample equipment");
 });
 
-test("character sheet renders & equipment toggles update AC", async () => {
+test("character sheet renders & equipment toggles update AC + single-slot enforcement", async () => {
     const fx = await fixture();
     try {
-        const shield = await addFromPack(fx.hero, "equipment", "Shield");
         const heavy = await addFromPack(fx.hero, "equipment", "Heavy Armor");
-        equal(fx.hero.system.ac, 7, "starts at Light Armor AC 7");
-        await fx.hero.toggleEquipment(shield);
-        equal(fx.hero.system.ac, 8, "Shield adds +1 AC");
+        const light = await addFromPack(fx.hero, "equipment", "Light Armor");
+        const [bracer] = await fx.hero.createEmbeddedDocuments("Item", [
+            { name: "Iron Bracer", type: "equipment", system: { slot: "offhand", acMod: 1 } },
+        ]);
+        equal(fx.hero.system.ac, 6, "starts unarmored AC 6");
+        await fx.hero.toggleEquipment(bracer);
+        equal(fx.hero.system.ac, 7, "offhand +1 AC raises AC to 7");
         await fx.hero.toggleEquipment(heavy);
-        equal(fx.hero.system.ac, 9, "Heavy Armor (8) + Shield (1) = 9");
+        equal(fx.hero.system.ac, 9, "Heavy Armor (8) + offhand (+1) = 9");
+        // Direct Item update to equip Light Armor must unequip Heavy Armor automatically
+        await light.update({ "system.equipped": true });
+        await until(() => !heavy.system.equipped && fx.hero.system.ac === 8);
         await fx.hero.sheet.render({ force: true });
         await until(() => fx.hero.sheet.rendered);
     } finally {
@@ -114,29 +141,41 @@ test("character sheet renders & equipment toggles update AC", async () => {
     }
 });
 
-test("vagabond skill roll + escalating Poise reroll + undo", async () => {
+test("vagabond skill roll + escalating Poise reroll chain + superseded card lock + undo", async () => {
     const fx = await fixture();
     try {
         const msg1 = await fx.hero.rollVagabondSkill("vigor", { skipDialog: true });
         assert(msg1, "skill message created");
         await until(() => document.querySelector(`.chat-message[data-message-id="${msg1.id}"] [data-card-action="rerollSkill"]`));
 
-        const beforeCount = game.messages.size;
+        // Reroll #1 (-5 Poise)
+        const before1 = game.messages.size;
         clickCard(msg1, "rerollSkill");
-        const msg2 = await until(() => (game.messages.size > beforeCount ? [...game.messages].at(-1) : null));
+        const msg2 = await until(() => (game.messages.size > before1 ? [...game.messages].at(-1) : null));
         equal(fx.hero.system.poise.value, 55, "first reroll costs 5 Poise (60 -> 55)");
         assert(msg2.content.includes("−10 Poise"), "second reroll button escalates to -10 Poise");
 
-        await until(() => document.querySelector(`.chat-message[data-message-id="${msg2.id}"] [data-card-action="undo"]`));
-        clickCard(msg2, "undo");
-        await until(() => fx.hero.system.poise.value === 60);
-        equal(fx.hero.system.poise.value, 60, "undo refunded 5 Poise");
+        // Parent card's Reroll button must be disabled so players can't dodge escalating cost
+        await until(() => document.querySelector(`.chat-message[data-message-id="${msg1.id}"] [data-card-action="rerollSkill"]`)?.disabled);
+
+        // Reroll #2 (-10 Poise)
+        await until(() => document.querySelector(`.chat-message[data-message-id="${msg2.id}"] [data-card-action="rerollSkill"]`));
+        const before2 = game.messages.size;
+        clickCard(msg2, "rerollSkill");
+        const msg3 = await until(() => (game.messages.size > before2 ? [...game.messages].at(-1) : null));
+        equal(fx.hero.system.poise.value, 45, "second reroll costs 10 Poise (55 -> 45)");
+        assert(msg3.content.includes("−15 Poise"), "third reroll button escalates to -15 Poise");
+
+        // Undo Reroll #2 -> refunds 10 Poise AND re-enables Reroll on msg2
+        await until(() => document.querySelector(`.chat-message[data-message-id="${msg3.id}"] [data-card-action="undo"]`));
+        clickCard(msg3, "undo");
+        await until(() => fx.hero.system.poise.value === 55 && !msg2.flags["painted-lands"]?.rerolled);
     } finally {
         await fx.cleanup();
     }
 });
 
-test("move execution, post-roll Accuracy & Armor Tokens, Apply, and Undo", async () => {
+test("move execution, real AC hit/miss flipped by tokens, delta-safe Undo, and full token restore", async () => {
     const fx = await fixture();
     try {
         const slash = await addFromPack(fx.hero, "moves", "Flicker Slash");
@@ -147,34 +186,94 @@ test("move execution, post-roll Accuracy & Armor Tokens, Apply, and Undo", async
         equal(fx.hero.system.poise.value, 70, "Flicker Slash grants +10 Poise");
         equal(fx.hero.system.tokens.accuracy, 2, "1 existing + 1 gained = 2 Accuracy Tokens");
 
-        await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="spendAccuracyToken"]`));
-        clickCard(card, "spendAccuracyToken");
-        await until(() => fx.hero.system.tokens.accuracy === 1);
+        // Set enemy AC to exactly attackTotal + 1 so normal Apply misses, then +1 Acc flips it to a HIT!
+        const nat = card.flags["painted-lands"].moveCard.naturalRoll;
+        const mod = card.flags["painted-lands"].moveCard.accuracyMod;
+        const baseTotal = nat + mod;
+        // Adjust enemy AC via ActiveEffect so AC = baseTotal + 1
+        await fx.enemy.createEmbeddedDocuments("ActiveEffect", [
+            { name: "Test AC", system: { changes: [{ key: "system.bonuses.ac", type: "add", value: String(baseTotal + 1 - 6) }] } },
+        ]);
+        equal(fx.enemy.system.ac, baseTotal + 1, "enemy AC set to attackTotal + 1");
 
+        await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="applyMove"]`));
         fx.enemyToken.setTarget(true, { releaseOthers: true });
+
+        // Normal Apply -> Miss!
+        const beforeMiss = game.messages.size;
+        clickCard(card, "applyMove");
+        const missMsg = await until(() => (game.messages.size > beforeMiss ? [...game.messages].at(-1) : null));
+        assert(missMsg.content.includes("Missed"), "attack below AC misses");
+        equal(fx.enemy.system.health.value, 30, "no damage on miss");
+
+        // Spend +1 Accuracy Token -> attackTotal now meets AC -> HIT!
+        clickCard(card, "spendAccuracyToken");
+        await until(() => fx.hero.system.tokens.accuracy === 1 && card.flags["painted-lands"].moveCard.accuracyTokensSpent === 1);
+
+        const beforeHit = game.messages.size;
+        clickCard(card, "applyMove");
+        const hitMsg = await until(() => (game.messages.size > beforeHit ? [...game.messages].at(-1) : null));
+        const dmg = card.flags["painted-lands"].moveCard.baseDamage;
+        equal(fx.enemy.system.health.value, 30 - dmg, "spending +1 Acc turned miss into real AC hit");
+
+        // Simulate an unrelated subsequent 2-HP Bleed tick BEFORE undoing the hit!
+        await fx.enemy.update({ "system.health.value": fx.enemy.system.health.value - 2 });
+        const afterBleed = fx.enemy.system.health.value;
+
+        await until(() => document.querySelector(`.chat-message[data-message-id="${hitMsg.id}"] [data-action="undo"]`));
+        clickCard(hitMsg, "undo");
+        // Delta-based undo must restore ONLY `dmg`, preserving the 2-HP Bleed tick!
+        await until(() => fx.enemy.system.health.value === afterBleed + dmg);
+        equal(fx.enemy.system.health.value, 28, "undo preserved unrelated 2-HP Bleed damage");
+
+        // Spend defender +1 Arm, then undo the whole move card -> restores hero Poise, hero Acc tokens, AND enemy Arm tokens!
         clickCard(card, "spendArmorToken");
         await until(() => fx.enemy.system.tokens.armor === 0);
 
-        const beforeApply = game.messages.size;
-        clickCard(card, "applyMove", { shift: true });
-        const applyMsg = await until(() => (game.messages.size > beforeApply ? [...game.messages].at(-1) : null));
-        assert(fx.enemy.system.health.value < 30, "enemy took damage on Shift-Apply");
-
-        await until(() => document.querySelector(`.chat-message[data-message-id="${applyMsg.id}"] [data-action="undo"]`));
-        clickCard(applyMsg, "undo");
-        await until(() => fx.enemy.system.health.value === 30);
-
         clickCard(card, "undo");
-        await until(() => fx.hero.system.poise.value === 60);
+        await until(
+            () =>
+                fx.hero.system.poise.value === 60 &&
+                fx.hero.system.tokens.accuracy === 1 &&
+                fx.enemy.system.tokens.armor === 1,
+        );
     } finally {
         await fx.cleanup();
     }
 });
 
-test("combat lifecycle: Poise order, blind planning reveal, round ramp, and pre-combat Poise restore", async () => {
+test("Knife Juggling Shortblades crit-tier upgrade grants incremental Poise (not cumulative)", async () => {
     const fx = await fixture();
     try {
-        const combat = await Combat.create({ scene: fx.scene.id });
+        const kj = await addFromPack(fx.hero, "moves", "Knife Juggling");
+        await fx.hero.adjustTokens(3, 0);
+        const card = await fx.hero.useMove(kj, { skipDialog: true });
+        // Force naturalRoll = 9 cleanly so spending 3 Acc walks 9 -> 10 (+5) -> 11 (+10) -> 12 (+15)
+        const st = foundry.utils.deepClone(card.flags["painted-lands"].moveCard);
+        st.naturalRoll = 9;
+        st.accuracyTokensSpent = 0;
+        await card.update({ "flags.painted-lands.moveCard": st });
+        await fx.hero.update({ "system.poise.value": 50 });
+
+        await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="spendAccuracyToken"]`));
+        // 9 -> 10 (+5 => 55)
+        clickCard(card, "spendAccuracyToken");
+        await until(() => fx.hero.system.tokens.accuracy === 2 && fx.hero.system.poise.value === 55);
+        // 10 -> 11 (+5 diff => 60, NOT +10 => 65!)
+        clickCard(card, "spendAccuracyToken");
+        await until(() => fx.hero.system.tokens.accuracy === 1 && fx.hero.system.poise.value === 60);
+        // 11 -> 12 (+5 diff => 65, NOT +15 => 80!)
+        clickCard(card, "spendAccuracyToken");
+        await until(() => fx.hero.system.tokens.accuracy === 0 && fx.hero.system.poise.value === 65);
+    } finally {
+        await fx.cleanup();
+    }
+});
+
+test("combat lifecycle: Poise reversal turn-0 order, rewind no-double-ramp, late join/leave, blind planning", async () => {
+    const fx = await fixture();
+    try {
+        const combat = await fx.createCombat({ active: true });
         const created = await combat.createEmbeddedDocuments("Combatant", [
             { tokenId: fx.heroToken.id, actorId: fx.hero.id, sceneId: fx.scene.id },
             { tokenId: fx.enemyToken.id, actorId: fx.enemy.id, sceneId: fx.scene.id },
@@ -185,6 +284,7 @@ test("combat lifecycle: Poise order, blind planning reveal, round ramp, and pre-
 
         await combat.startCombat();
         await until(() => fx.hero.system.poise.preCombat === 60 && cHero.initiative === 60 && cEnemy.initiative === 45);
+        equal(combat.combatant?.actorId, fx.hero.id, "Round 1 starts on Hero (60 > 45)");
 
         // Blind planning: lock in both, then reveal
         game.paintedLands.openPlanning();
@@ -215,9 +315,33 @@ test("combat lifecycle: Poise order, blind planning reveal, round ramp, and pre-
         assert(revealMsg.content.includes("Straight Slash on Bandit"), "reveal includes hero action");
         assert(revealMsg.content.indexOf("Test Hero") < revealMsg.content.indexOf("Test Bandit"), "higher Poise listed first");
 
-        // Advance to Round 2 -> everyone gains +5 Poise
+        // Reversal test: Hero drops Poise to 30 (below Bandit's 45) -> Round 2 MUST start on Bandit at turn 0!
+        await fx.hero.update({ "system.poise.value": 30 });
         await combat.nextRound();
-        await until(() => fx.hero.system.poise.value === 65 && fx.enemy.system.poise.value === 50);
+        await until(() => fx.hero.system.poise.value === 35 && fx.enemy.system.poise.value === 50);
+        equal(combat.turn, 0, "Round 2 starts at turn 0");
+        equal(combat.combatant?.actorId, fx.enemy.id, "Bandit (50) acts FIRST in Round 2 (not skipped!)");
+
+        // Rewind + re-advance must NOT double-grant Round 1's +5 Poise!
+        await combat.previousRound();
+        await combat.nextRound();
+        await new Promise((r) => setTimeout(r, 200));
+        equal(fx.hero.system.poise.value, 35, "rewinding and re-advancing did not double-grant Poise");
+        equal(fx.enemy.system.poise.value, 50, "Bandit Poise unchanged on re-advance");
+
+        // Late joiner gets snapshot + armor penalty + shield token; removing cleans them up!
+        const late = fx.trackActor(
+            await Actor.create({
+                name: "Late Knight",
+                type: "character",
+                system: { poise: { value: 50 }, armorTier: "light" },
+                items: [{ name: "Shield", type: "equipment", system: { slot: "offhand", equipped: true, isShield: true, combatStartArmorTokens: 1 } }],
+            }),
+        );
+        const [cLate] = await combat.createEmbeddedDocuments("Combatant", [{ actorId: late.id }]);
+        await until(() => late.system.poise.preCombat === 50 && late.system.poise.value === 40 && late.system.tokens.armor === 1 && cLate.initiative === 40);
+        await combat.deleteEmbeddedDocuments("Combatant", [cLate.id]);
+        await until(() => late.system.poise.value === 50 && late.system.poise.preCombat === null && late.system.tokens.armor === 0);
 
         // End combat -> pre-combat Poise restored, tokens cleared
         await fx.hero.adjustTokens(2, 1);
@@ -228,41 +352,21 @@ test("combat lifecycle: Poise order, blind planning reveal, round ramp, and pre-
     }
 });
 
-test("heavy armor: +2 AC (8), -15 starting combat Poise, and -2 hit damage reduction", async () => {
+test("heavy armor (via Base Armor & Item): +2 AC (8), -15 start Poise, and -2 hit DR", async () => {
     const fx = await fixture();
     try {
-        // Reset base armorTier to none, equip Heavy Armor with full rule properties
-        await fx.hero.update({ "system.armorTier": "none", "system.poise.value": 50, "system.health.value": 40 });
-        const [heavy] = await fx.hero.createEmbeddedDocuments("Item", [
-            {
-                name: "Heavy Armor",
-                type: "equipment",
-                img: "icons/equipment/chest/breastplate-layered-steel.webp",
-                system: {
-                    slot: "armor",
-                    equipped: true,
-                    armorTier: "heavy",
-                    damageReduction: 2,
-                    combatStartPoiseMod: -15,
-                    description:
-                        "<p>Heavy armor (+2 AC, base AC 8): start combat with −15 Poise; hits reduce damage by 2; attempting to maneuver into a difficult-terrain special position requires a d6 (3 or lower fails).</p>",
-                },
-            },
-        ]);
-        assert(heavy, "heavy armor created");
-        equal(fx.hero.system.ac, 8, "Heavy Armor gives AC 8 (6 + 2)");
-        equal(fx.hero.system.damageReduction, 2, "Heavy Armor gives 2 DR");
-        equal(fx.hero.system.combatStartPoiseMod, -15, "Heavy Armor gives -15 combat start Poise");
+        await fx.hero.update({ "system.armorTier": "heavy", "system.poise.value": 50, "system.health.value": 40 });
+        equal(fx.hero.system.ac, 8, "Base Heavy Armor gives AC 8");
+        equal(fx.hero.system.damageReduction, 2, "Base Heavy Armor gives DR 2");
+        equal(fx.hero.system.combatStartPoiseMod, -15, "Base Heavy Armor gives -15 start Poise");
 
-        // Start combat -> Poise drops 50 -> 35, preCombat recorded as 50
-        const combat = await Combat.create({ scene: fx.scene.id });
+        const combat = await fx.createCombat();
         const [cHero] = await combat.createEmbeddedDocuments("Combatant", [
             { tokenId: fx.heroToken.id, actorId: fx.hero.id, sceneId: fx.scene.id },
         ]);
         await combat.startCombat();
         await until(() => fx.hero.system.poise.value === 35 && fx.hero.system.poise.preCombat === 50 && cHero.initiative === 35);
 
-        // Apply a move hit -> reduced by 2 DR
         const slash = await addFromPack(fx.enemy, "moves", "Straight Slash");
         const card = await fx.enemy.useMove(slash, { skipDialog: true });
         await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="applyMove"]`));
@@ -275,9 +379,77 @@ test("heavy armor: +2 AC (8), -15 starting combat Poise, and -2 hit damage reduc
         equal(fx.hero.system.health.value, 40 - expectedTaken, `Heavy Armor reduced ${dmg} damage by 2 to ${expectedTaken}`);
         assert(applyMsg.content.includes("DR"), "apply card notes DR reduction");
 
-        // End combat -> restores pre-combat Poise of 50
         await combat.delete();
         await until(() => fx.hero.system.poise.value === 50 && fx.hero.system.poise.preCombat === null);
+    } finally {
+        await fx.cleanup();
+    }
+});
+
+test("shield & light armor: +1 Armor Token and -10 Poise at combat start", async () => {
+    const fx = await fixture();
+    try {
+        await fx.hero.update({ "system.armorTier": "none", "system.poise.value": 50 });
+        await fx.hero.createEmbeddedDocuments("Item", [
+            {
+                name: "Light Armor",
+                type: "equipment",
+                system: { slot: "armor", equipped: true, armorTier: "light" },
+            },
+            {
+                name: "Shield",
+                type: "equipment",
+                system: { slot: "offhand", equipped: true, isShield: true, combatStartArmorTokens: 1 },
+            },
+        ]);
+        equal(fx.hero.system.ac, 7, "Light Armor gives AC 7 (+1 over unarmored)");
+        equal(fx.hero.system.combatStartPoiseMod, -10, "Light Armor tier gives -10 start Poise");
+        equal(fx.hero.system.combatStartArmorTokens, 1, "Shield gives +1 start Armor Token");
+
+        const combat = await fx.createCombat();
+        const [cHero] = await combat.createEmbeddedDocuments("Combatant", [
+            { tokenId: fx.heroToken.id, actorId: fx.hero.id, sceneId: fx.scene.id },
+        ]);
+        await combat.startCombat();
+        await until(
+            () =>
+                fx.hero.system.poise.value === 40 &&
+                fx.hero.system.poise.preCombat === 50 &&
+                fx.hero.system.tokens.armor === 1 &&
+                cHero.initiative === 40,
+        );
+
+        await combat.delete();
+        await until(() => fx.hero.system.poise.value === 50 && fx.hero.system.tokens.armor === 0);
+    } finally {
+        await fx.cleanup();
+    }
+});
+
+test("spell healing posts undoable recovery card", async () => {
+    const fx = await fixture();
+    try {
+        await fx.hero.update({ "system.health.value": 20, "system.poise.value": 30 });
+        const spellCard = await ChatMessage.create({
+            content: `<div class="pl-card pl-spell-card"><footer class="pl-card-footer"><button type="button" data-card-action="applySpell">Apply</button></footer></div>`,
+            flags: {
+                "painted-lands": {
+                    spellCard: { actorUuid: fx.hero.uuid, spellName: "Enrich the Soul", healHealth: 8, healPoise: 10 },
+                },
+            },
+        });
+        await until(() => document.querySelector(`.chat-message[data-message-id="${spellCard.id}"] [data-card-action="applySpell"]`));
+        fx.heroToken.setTarget(true, { releaseOthers: true });
+
+        const beforeRec = game.messages.size;
+        clickCard(spellCard, "applySpell");
+        const recMsg = await until(() => (game.messages.size > beforeRec ? [...game.messages].at(-1) : null));
+        equal(fx.hero.system.health.value, 28, "healed +8 Health (20 -> 28)");
+        equal(fx.hero.system.poise.value, 40, "recovered +10 Poise (30 -> 40)");
+
+        await until(() => document.querySelector(`.chat-message[data-message-id="${recMsg.id}"] [data-action="undo"]`));
+        clickCard(recMsg, "undo");
+        await until(() => fx.hero.system.health.value === 20 && fx.hero.system.poise.value === 30);
     } finally {
         await fx.cleanup();
     }

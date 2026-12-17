@@ -277,8 +277,12 @@ export async function promptAndUseMove(
         const reqList = move.additionalRequirements.length
             ? `<div class="pl-dialog-reqs"><strong>Requirements:</strong> ${move.additionalRequirements.map(esc).join(" · ")}</div>`
             : "";
-        const posHint = auto.positionalNote
-            ? `<div class="pl-dialog-hint"><i class="fa-solid fa-compass"></i> ${esc(auto.positionalNote)}</div>`
+        const posTexts = [
+            auto.positionalNote,
+            auto.aoe && /positional/i.test(auto.aoe) ? auto.aoe : "",
+        ].filter(Boolean);
+        const posHint = posTexts.length
+            ? `<div class="pl-dialog-hint"><i class="fa-solid fa-compass"></i> ${posTexts.map(esc).join(" · ")}</div>`
             : "";
         const poiseWarn = belowPoiseReq
             ? `<div class="pl-dialog-warn"><i class="fa-solid fa-triangle-exclamation"></i> Requires ${move.poiseRequirement} Poise (current: ${actorSys.poise.value}). You can still execute if the GM allows.</div>`
@@ -437,14 +441,21 @@ export async function executeMove(
         update["system.poise.value"] = actorSys.poise.value + poiseDelta;
     }
     if (critHealResult && critHealResult > 0) {
-        undoChange.previousHealth = actorSys.health.value;
-        update["system.health.value"] = Math.min(actorSys.health.max, actorSys.health.value + critHealResult);
+        const nextHealth = Math.min(actorSys.health.max, actorSys.health.value + critHealResult);
+        const actualHeal = nextHealth - actorSys.health.value;
+        if (actualHeal !== 0) {
+            undoChange.healthDelta = actualHeal;
+            update["system.health.value"] = nextHealth;
+        }
     }
 
     const tokenParts: string[] = [];
     if (addAcc > 0 || addArm > 0) {
-        undoChange.previousTokens = { accuracy: actorSys.tokens.accuracy, armor: actorSys.tokens.armor };
         const res = applyTokenDelta(actorSys.tokens, addAcc, addArm);
+        const accDiff = res.next.accuracy - actorSys.tokens.accuracy;
+        const armDiff = res.next.armor - actorSys.tokens.armor;
+        if (accDiff !== 0) undoChange.accuracyTokensDelta = accDiff;
+        if (armDiff !== 0) undoChange.armorTokensDelta = armDiff;
         update["system.tokens.accuracy"] = res.next.accuracy;
         update["system.tokens.armor"] = res.next.armor;
         if (res.addedAccuracy > 0) tokenParts.push(`+${res.addedAccuracy} Accuracy Token`);

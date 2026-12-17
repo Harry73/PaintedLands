@@ -251,6 +251,8 @@ function buildEquipment(): FoundryDoc[] {
                 acMod: 0,
                 damageReduction: 0,
                 combatStartPoiseMod: 0,
+                combatStartAccuracyTokens: 0,
+                combatStartArmorTokens: 0,
                 attackMod: 0,
                 damageMod: 0,
                 damageDiceMod: 0,
@@ -302,19 +304,20 @@ function buildEquipment(): FoundryDoc[] {
         eq("Shield", "icons/equipment/shield/heater-steel-worn.webp", gearFolder, {
             slot: "offhand",
             isShield: true,
-            acMod: 1,
-            description: toHtml("An offhand shield granting +1 AC and enabling shield moves."),
+            combatStartArmorTokens: 1,
+            description: toHtml("An offhand shield granting +1 Armor Token at the beginning of combat and enabling shield moves."),
         }),
         eq("Light Armor", "icons/equipment/chest/breastplate-leather-brown-belted.webp", gearFolder, {
             slot: "armor",
             armorTier: "light",
-            description: toHtml("Light armor setting base Armor Class to 7."),
+            description: toHtml([
+                "Light armor (+1 AC while wearing, base AC 7):",
+                "<ul><li>Start combat with −10 Poise.</li></ul>",
+            ]),
         }),
         eq("Heavy Armor", "icons/equipment/chest/breastplate-layered-steel.webp", gearFolder, {
             slot: "armor",
             armorTier: "heavy",
-            damageReduction: 2,
-            combatStartPoiseMod: -15,
             description: toHtml([
                 "Heavy armor (+2 AC over unarmored, base AC 8):",
                 "<ul><li>Start combat with −15 Poise.</li><li>Hits reduce damage by 2.</li><li>If you attempt to maneuver into a special position that is difficult terrain, roll a d6; on a 3 or lower, you fail.</li></ul>",

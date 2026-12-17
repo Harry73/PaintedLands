@@ -7,7 +7,7 @@
     </div>
     {{#if isGM}}
     <div class="pl-row-actions">
-      <button type="button" class="pl-btn-sm" data-action="syncPoise" title="Sync Combat Tracker turn order to current Poise">
+      <button type="button" class="pl-btn-sm" data-action="syncPoise" {{#if midRound}}disabled title="Turn order is locked mid-round once turns have begun"{{else}}title="Sync Combat Tracker turn order to current Poise"{{/if}}>
         <i class="fa-solid fa-arrow-down-9-1"></i> Sync Poise
       </button>
       <button type="button" class="pl-btn-use" data-action="revealRound" {{#if (eq readyCount 0)}}disabled{{/if}}>
@@ -39,10 +39,10 @@
         <select name="presetAction">
           <option value="">— Pick Move / Action —</option>
           {{#each row.choices as |ch|}}
-          <option value="{{ch.value}}" {{#if (eq row.ownPlan ch.value)}}selected{{/if}}>{{ch.label}}</option>
+          <option value="{{ch.value}}" {{#if (eq row.selectedPreset ch.value)}}selected{{/if}}>{{ch.label}}</option>
           {{/each}}
         </select>
-        <input type="text" name="customAction" value="{{row.ownPlan}}" placeholder="Or type custom action / target..." />
+        <input type="text" name="customAction" value="{{row.customText}}" placeholder="Or type custom action / target..." />
         <button type="button" class="pl-btn-use" data-action="lockIn">Lock In</button>
         {{#if row.ready}}
         <button type="button" class="pl-icon-btn" data-action="clearPlan" title="Unready">

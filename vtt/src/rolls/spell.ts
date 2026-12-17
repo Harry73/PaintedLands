@@ -54,9 +54,14 @@ export async function castSpell(actor: Actor.Implementation, item: Item.Implemen
 
     let chosenOption = "";
     if (spell.school === "spiritwresting") {
-        const warns: string[] = [];
-        if (!spell.charged) warns.push("This Spiritwrest has no captured spirit charged.");
-        if (spell.usedThisRest) warns.push("Already cast once since last rest.");
+        const blockedReasons: string[] = [];
+        if (!spell.charged) blockedReasons.push("No captured spirit is charged in this Spiritwrest.");
+        if (spell.usedThisRest) blockedReasons.push("Already cast once since last rest.");
+
+        if (blockedReasons.length && !game.user?.isGM) {
+            ui.notifications?.warn(`Cannot cast ${item.name}: ${blockedReasons.join(" ")}`);
+            return null;
+        }
 
         const optionInputs = spell.options.length
             ? `<div class="form-group">
@@ -71,7 +76,7 @@ export async function castSpell(actor: Actor.Implementation, item: Item.Implemen
             window: { title: `Cast ${item.name}` },
             content: `
                 <div class="pl-dialog">
-                    ${warns.length ? `<div class="pl-dialog-warn"><i class="fa-solid fa-triangle-exclamation"></i> ${warns.map(esc).join(" ")}</div>` : ""}
+                    ${blockedReasons.length ? `<div class="pl-dialog-warn"><i class="fa-solid fa-triangle-exclamation"></i> ${blockedReasons.map(esc).join(" ")}</div>` : ""}
                     ${spell.capturedSpirit ? `<p class="pl-dialog-hint">Expending spirit: <strong>${esc(spell.capturedSpirit)}</strong></p>` : ""}
                     ${optionInputs}
                 </div>
@@ -79,16 +84,16 @@ export async function castSpell(actor: Actor.Implementation, item: Item.Implemen
             buttons: [
                 {
                     action: "cast",
-                    label: "Cast",
+                    label: blockedReasons.length ? "GM Override Cast" : "Cast",
                     icon: "fa-solid fa-sparkles",
-                    default: true,
+                    default: !blockedReasons.length,
                     callback: (_ev: Event, button: HTMLButtonElement) => {
                         const raw = (button.form?.elements.namedItem("option") as HTMLSelectElement | null)?.value;
                         const idx = raw !== undefined ? Number.parseInt(raw, 10) : -1;
                         return idx >= 0 ? spell.options[idx] ?? "" : "";
                     },
                 },
-                { action: "cancel", label: "Cancel" },
+                { action: "cancel", label: "Cancel", default: Boolean(blockedReasons.length) },
             ],
             rejectClose: false,
         } as never);

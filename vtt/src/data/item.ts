@@ -105,6 +105,8 @@ function defineEquipmentSchema() {
         acMod: new fields.NumberField({ required: true, nullable: false, integer: true, initial: 0 }),
         damageReduction: new fields.NumberField({ required: true, nullable: false, integer: true, min: 0, initial: 0 }),
         combatStartPoiseMod: new fields.NumberField({ required: true, nullable: false, integer: true, initial: 0 }),
+        combatStartAccuracyTokens: new fields.NumberField({ required: true, nullable: false, integer: true, min: 0, max: 3, initial: 0 }),
+        combatStartArmorTokens: new fields.NumberField({ required: true, nullable: false, integer: true, min: 0, max: 3, initial: 0 }),
         attackMod: new fields.NumberField({ required: true, nullable: false, integer: true, initial: 0 }),
         damageMod: new fields.NumberField({ required: true, nullable: false, integer: true, initial: 0 }),
         damageDiceMod: new fields.NumberField({ required: true, nullable: false, integer: true, initial: 0 }),

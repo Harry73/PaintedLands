@@ -106,10 +106,11 @@ export class PaintedLandsActor extends Actor {
     async takeRest(): Promise<void> {
         const sys = this.plSystem;
         const prevPoise = sys.poise.value;
-        await this.update({
-            "system.poise.value": REST_POISE,
-            "system.poise.preCombat": null,
-        } as never);
+        const update: Record<string, unknown> = { "system.poise.value": REST_POISE };
+        // Only clear preCombat if not currently inside an active combat encounter.
+        const inActiveCombat = Boolean(game.combats?.some((c) => c.started && c.combatants.some((cb) => cb.actor?.id === this.id)));
+        if (!inActiveCombat) update["system.poise.preCombat"] = null;
+        await this.update(update as never);
 
         const spellUpdates: Record<string, unknown>[] = [];
         let spiritsReleased = 0;

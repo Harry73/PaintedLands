@@ -21,6 +21,7 @@ import { openBlindPlanning } from "../apps/blind-planning.ts";
 import type { CharacterModel } from "../data/actor.ts";
 import type { PaintedLandsEffectModel } from "../data/effect.ts";
 import type { EquipmentModel, MoveModel, SpellModel } from "../data/item.ts";
+import { deleteExisting } from "../documents/delete-existing.ts";
 import type { PaintedLandsActor } from "../documents/actor.ts";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
@@ -212,6 +213,8 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
                     if (eq.acMod) mods.push(`${eq.acMod > 0 ? "+" : ""}${eq.acMod} AC`);
                     if (eq.damageReduction) mods.push(`DR ${eq.damageReduction}`);
                     if (eq.combatStartPoiseMod) mods.push(`${eq.combatStartPoiseMod > 0 ? "+" : ""}${eq.combatStartPoiseMod} Start Poise`);
+                    if (eq.combatStartAccuracyTokens) mods.push(`+${eq.combatStartAccuracyTokens} Start Acc`);
+                    if (eq.combatStartArmorTokens) mods.push(`+${eq.combatStartArmorTokens} Start Arm`);
                     if (eq.attackMod) mods.push(`${eq.attackMod > 0 ? "+" : ""}${eq.attackMod} Hit`);
                     if (eq.damageMod) mods.push(`${eq.damageMod > 0 ? "+" : ""}${eq.damageMod} Dmg`);
                     if (eq.damageDiceMod) mods.push(`${eq.damageDiceMod > 0 ? "+" : ""}${eq.damageDiceMod}D`);
@@ -441,7 +444,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
     static async #onDeleteEffect(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
         const id = target.closest<HTMLElement>("[data-effect-id]")?.dataset.effectId;
         if (!id) return;
-        await this.plActor.deleteEmbeddedDocuments("ActiveEffect", [id] as never);
+        await deleteExisting(this.plActor, "ActiveEffect", [id]);
     }
 
     static async #onToggleEffect(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {

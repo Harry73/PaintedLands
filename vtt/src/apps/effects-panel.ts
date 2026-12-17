@@ -70,6 +70,7 @@ export class EffectsPanel extends HandlebarsApplicationMixin(ApplicationV2) {
 
             effects.push({
                 uuid: effect.uuid,
+                name: effect.name,
                 img: effect.img,
                 badge: sys.bleedFormula || durationBadge(effect as ActiveEffect.Implementation),
                 category: sys.category || "other",
