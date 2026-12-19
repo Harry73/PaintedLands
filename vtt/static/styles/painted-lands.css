@@ -124,20 +124,28 @@
 
 .pl-token-controls {
     display: flex;
-    gap: 8px;
-    align-items: center;
+    flex-direction: column;
+    gap: 3px;
+    align-items: stretch;
 }
 
 .pl-token-pill {
-    display: inline-flex;
+    display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 4px;
     font-size: 0.82rem;
+}
+
+.pl-token-pill strong {
+    min-width: 14px;
+    text-align: center;
 }
 
 .pl-token-name {
     font-weight: 600;
     color: var(--pl-muted);
+    min-width: 58px;
 }
 
 .pl-nudge {
@@ -149,6 +157,12 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    border: 1px solid var(--pl-border);
+}
+
+.pl-nudge:disabled {
+    opacity: 0.45;
+    border: 1px solid var(--pl-border);
 }
 
 .pl-status-strip {
