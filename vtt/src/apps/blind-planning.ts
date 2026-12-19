@@ -252,10 +252,9 @@ function buildChoiceGroupsForActor(actor: Actor.Implementation, poise: number): 
             if (ms.poiseRequirement > 0) parts.push(`Req ${ms.poiseRequirement}`);
             if (ms.poiseCost !== 0) parts.push(`${ms.poiseCostLabel} Poise`);
             const meta = parts.length ? ` (${parts.join(", ")})` : "";
-            const reasonNote = !check.eligible ? ` — ${check.reason}` : "";
             return {
                 value: m.name ?? "Move",
-                label: `${m.name}${meta}${reasonNote}`,
+                label: `${m.name}${meta}`,
                 disabled: !check.eligible,
             };
         });
