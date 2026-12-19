@@ -103,15 +103,15 @@
               {{/if}}
             </div>
             <div class="pl-move-expand" hidden>
+              {{#if m.description}}
+              <div class="pl-move-desc">{{{m.description}}}</div>
+              {{/if}}
               {{#if m.additionalRequirements.length}}
               <p class="pl-req-line"><strong>Requires:</strong> {{#each m.additionalRequirements as |r|}}{{r}}{{#unless @last}}; {{/unless}}{{/each}}</p>
               {{/if}}
-              {{#if m.effects.length}}
-              <ul class="pl-effect-bullets">
-                {{#each m.effects as |e|}}<li>{{e}}</li>{{/each}}
-              </ul>
+              {{#if m.effectsHtml}}
+              {{{m.effectsHtml}}}
               {{/if}}
-              {{{m.description}}}
             </div>
           </div>
           {{/each}}

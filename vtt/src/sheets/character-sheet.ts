@@ -23,6 +23,7 @@ import {
     getActorCombatPlanContext,
     submitCombatantPlan,
 } from "../apps/blind-planning.ts";
+import { renderNestedListHtml } from "../chat/html.ts";
 import type { CharacterModel } from "../data/actor.ts";
 import type { PaintedLandsEffectModel } from "../data/effect.ts";
 import type { EquipmentModel, MoveModel, SpellModel } from "../data/item.ts";
@@ -333,8 +334,9 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
                 isSelectedPlan,
                 isRevealedPlan,
                 summary: summarizeMove(ms),
-                additionalRequirements: ms.additionalRequirements,
+                additionalRequirements: ms.additionalRequirements.map((r) => r.trim()).filter(Boolean),
                 effects: ms.effects,
+                effectsHtml: renderNestedListHtml(ms.effects),
                 description: ms.description,
             };
         };

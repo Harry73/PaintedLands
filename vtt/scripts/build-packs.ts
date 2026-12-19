@@ -12,7 +12,13 @@ import path from "node:path";
 import { compilePack } from "@foundryvtt/foundryvtt-cli";
 import { ClassicLevel } from "classic-level";
 import { MAGIC_SKILLS, WEAPON_SKILLS, type WeaponSkillKey } from "../src/config.ts";
-import { parsePoiseNumber, stripBullet, type RawRulebookMove } from "../src/rules/move-parser.ts";
+import { parsePoiseNumber, type RawRulebookMove } from "../src/rules/move-parser.ts";
+
+/** Strip the "* " bullet marker while preserving leading 2-space nesting indentation from rulebook JSON. */
+function preserveIndentedBullet(line: string): string {
+    const m = line.match(/^(\s*)\*\s*(.*)$/);
+    return m ? `${m[1]}${m[2].trim()}` : line.trim();
+}
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const RULEBOOK = path.resolve(ROOT, "..", "rulebook");
@@ -86,11 +92,11 @@ function buildMoves(): FoundryDoc[] {
         for (const m of raw) {
             const order = Number.parseInt(m.order, 10) || 1;
             const additionalRequirements = (m.additional_requirements ?? [])
-                .map(stripBullet)
-                .filter((s) => s && s.toLowerCase() !== "none");
+                .map(preserveIndentedBullet)
+                .filter((s) => s.trim() && s.trim().toLowerCase() !== "none");
             const effects = (m.effects ?? [])
-                .map(stripBullet)
-                .filter((s) => s && s.toLowerCase() !== "none");
+                .map(preserveIndentedBullet)
+                .filter((s) => s.trim() && s.trim().toLowerCase() !== "none");
 
             docs.push(
                 itemDoc(

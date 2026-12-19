@@ -576,8 +576,23 @@ tr.draggable:hover .pl-drag-handle {
     font-size: 0.84rem;
 }
 
+.pl-move-desc {
+    font-style: italic;
+    color: #d6cfc4;
+    margin-bottom: 6px;
+}
+
+.pl-move-desc p {
+    margin: 0 0 4px;
+}
+
 .pl-effect-bullets {
     margin: 4px 0;
+    padding-left: 18px;
+}
+
+.pl-effect-bullets ul {
+    margin: 2px 0;
     padding-left: 18px;
 }
 

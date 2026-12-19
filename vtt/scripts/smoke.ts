@@ -60,6 +60,7 @@ try {
     const movesRules = await vite.ssrLoadModule("/src/rules/moves.ts");
     const tokens = await vite.ssrLoadModule("/src/rules/tokens.ts");
     const parser = await vite.ssrLoadModule("/src/rules/move-parser.ts");
+    const htmlHelpers = await vite.ssrLoadModule("/src/chat/html.ts");
     const moveRoll = await vite.ssrLoadModule("/src/rolls/move.ts");
 
     class StandIn extends foundry.abstract.DataModel {
@@ -261,13 +262,17 @@ try {
             const raw = JSON.parse(fs.readFileSync(path.join(RULEBOOK, meta.file), "utf8"));
             assert.equal(raw.length, 50, `${meta.file} should have 50 moves`);
             for (const m of raw) {
+                const keepIndent = (s: string) => {
+                    const match = s.match(/^(\s*)\*\s*(.*)$/);
+                    return match ? `${match[1]}${match[2].trim()}` : s.trim();
+                };
                 const item = makeItem(actor, m.name, "move", MoveModel, {
                     weaponSkill: skillKey,
                     order: Number.parseInt(m.order, 10),
                     poiseRequirement: parser.parsePoiseNumber(m.poise_requirement),
                     poiseCost: parser.parsePoiseNumber(m.poise_cost),
-                    additionalRequirements: (m.additional_requirements ?? []).map(parser.stripBullet).filter((s: string) => s && s.toLowerCase() !== "none"),
-                    effects: (m.effects ?? []).map(parser.stripBullet).filter((s: string) => s && s.toLowerCase() !== "none"),
+                    additionalRequirements: (m.additional_requirements ?? []).map(keepIndent).filter((s: string) => s.trim() && s.trim().toLowerCase() !== "none"),
+                    effects: (m.effects ?? []).map(keepIndent).filter((s: string) => s.trim() && s.trim().toLowerCase() !== "none"),
                     description: (m.description ?? []).join(" "),
                 });
                 byName.set(`${skillKey}/${m.name}`, item.system);
@@ -394,6 +399,13 @@ try {
         for (const key of ["longblades/Pursuit Slash", "longblades/Riposte", "ranged/Double Tap", "ranged/Delayed Shot"]) {
             assert.equal(byName.get(key).automation.statusEffects.length, 0, `${key} must not create a lingering status`);
         }
+
+        // Verify nested bullet indentation survives MoveModel (trim: false) and renders nested <ul> HTML
+        const quickSlice = byName.get("shortblades/Quick Slice");
+        assert.ok(quickSlice.effects.some((e: string) => e.startsWith("  ")), "Quick Slice preserves 2-space nested effect indentation");
+        const quickSliceHtml = htmlHelpers.renderNestedListHtml(quickSlice.effects);
+        assert.ok(quickSliceHtml.includes("<ul><li>Damage: 1d4</li>"), "Quick Slice renders nested <ul> for Damage");
+        assert.ok(quickSliceHtml.includes("Critical Strike:<ul><li>On Attack Roll"), "Quick Slice nests On Attack Roll under Critical Strike");
 
         // SpellModel sanity check
         const sp = makeItem(actor, "Spiritbolt", "spell", SpellModel, {

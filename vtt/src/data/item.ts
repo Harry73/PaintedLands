@@ -12,6 +12,8 @@ import { parseMoveEffects, type MoveAutomation } from "../rules/move-parser.ts";
 
 const fields = foundry.data.fields;
 const text = () => new fields.StringField({ required: true, blank: true, initial: "" });
+/** Preserves leading 2-space indentation used for nested bullet lists in rulebook moves. */
+const indentedText = () => new fields.StringField({ required: true, blank: true, trim: false, initial: "" });
 
 /* -------------------------------------------- */
 /*  Weapon Move                                 */
@@ -46,9 +48,9 @@ function defineMoveSchema() {
             integer: true,
             initial: 0,
         }),
-        additionalRequirements: new fields.ArrayField(text()),
-        /** Verbatim effect lines from the rulebook; parsed into structured automation on prepareDerivedData. */
-        effects: new fields.ArrayField(text()),
+        additionalRequirements: new fields.ArrayField(indentedText()),
+        /** Verbatim effect lines from the rulebook (2-space indented for nested bullets); parsed on prepareDerivedData. */
+        effects: new fields.ArrayField(indentedText()),
         description: new fields.HTMLField(),
     };
 }
