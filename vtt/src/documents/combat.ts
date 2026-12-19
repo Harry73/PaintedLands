@@ -1,18 +1,17 @@
 /**
- * PaintedLandsCombat:
- * - Turn order is Poise descending (highest Poise goes first; rollInitiative sets initiative = current Poise).
- * - Every round begins in a Planning Phase (`turn === null`, nobody's turn yet) so combatants can secretly lock in
- *   their actions in Blind Round Planning before turn order starts. Clicking "Reveal & Start Round" (or Next Turn)
- *   begins turn 0 with the highest-Poise combatant.
- * - On combat start (and when combatants join mid-combat): snapshots pre-combat Poise, applies combat-start Poise
- *   modifiers (Light Armor -10, Heavy Armor -15) and combat-start Tokens (Shield +1 Armor Token), and sets turn order.
- * - On nextRound: grants +5 * round Poise to living combatants (clamped 0..100 and guarded by lastRampRound so
- *   rewinding/re-advancing never double-grants), re-syncs Poise initiatives, clears blind-planning readyList, posts an
- *   undoable round-ramp card, and enters the next round's Planning Phase (`turn === null`).
- * - At start of turn: ticks any active Bleed effects on the acting combatant (bypassing AC and hit DR), skipped while
- *   still in Planning Phase.
- * - On combat end (or when a combatant leaves mid-combat): restores pre-combat Poise, clears all Accuracy & Armor
- *   Tokens, and removes endsWithCombat effects.
+ * PaintedLandsCombat — 3-phase round lifecycle:
+ * 1. Planning Phase (`turn: null, phase: "planning"`): nobody's turn yet. Combatants secretly lock in actions in
+ *    Blind Round Planning. GM clicks "Reveal & Start Round" (or Next Turn) to enter Turn Order.
+ * 2. Turn Order (`turn: 0..last, phase: "turns"`): Poise descending. Start of each turn ticks active Bleed effects.
+ *    When the last combatant ends their turn (even if controlled by a non-GM player, via GM socket relay), the round
+ *    finishes and transitions to Between Rounds.
+ * 3. Between Rounds (`turn: null, phase: "between"`): grants the end-of-round `+5 * round` Poise ramp (clamped 0..100,
+ *    guarded by `lastRampRound` so rewinding never double-grants) without re-rolling initiatives yet. The GM can make
+ *    any Poise adjustments needed, then explicitly click "Open Round N+1 Planning" (`nextRound()`) to sync initiatives
+ *    from everyone's current Poise and open the next round for planning.
+ *
+ * Also handles combat start (pre-combat Poise snapshot + armor/shield start modifiers), mid-combat join/leave, and
+ * combat end (restore pre-combat Poise, clear tokens and `endsWithCombat` effects).
  */
 import { SYSTEM_ID } from "../config.ts";
 import { esc } from "../chat/html.ts";
@@ -22,7 +21,12 @@ import type { PaintedLandsEffectModel } from "../data/effect.ts";
 import { applyHitToActor } from "../effects/apply.ts";
 import { clampPoise, roundEndPoiseGain } from "../rules/dice.ts";
 import { applyTokenDelta } from "../rules/tokens.ts";
+import { requestFinishRound } from "../socket.ts";
 import { deleteExisting } from "./delete-existing.ts";
+
+export type CombatPhase = "idle" | "planning" | "turns" | "between";
+
+const finishRoundInFlight = new Set<string>();
 
 async function applyCombatStartToActor(actor: Actor.Implementation): Promise<void> {
     const sys = actor.system as unknown as CharacterModel;
@@ -88,9 +92,34 @@ export class PaintedLandsCombat extends Combat {
         if (ids.length) await this.rollInitiative(ids);
     }
 
+    /** Current phase of this combat encounter. */
+    get phase(): CombatPhase {
+        if (!this.started) return "idle";
+        if (this.turn !== null) return "turns";
+        const flags = (this.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+        return flags?.phase === "between" ? "between" : "planning";
+    }
+
     /** True when the combat has started and the current round is in its Planning Phase (nobody's turn yet). */
     get isPlanningPhase(): boolean {
-        return this.started && this.turn === null;
+        return this.phase === "planning";
+    }
+
+    /** True when the current round has finished and we are waiting for the GM to open the next round for planning. */
+    get isBetweenRounds(): boolean {
+        return this.phase === "between";
+    }
+
+    /** Index of the next eligible combatant after `afterTurn` in the current round, or `null` if the round is done. */
+    nextEligibleTurn(afterTurn: number): number | null {
+        if (this.settings.skipDefeated) {
+            for (let i = afterTurn + 1; i < this.turns.length; i++) {
+                if (!this.turns[i].isDefeated) return i;
+            }
+            return null;
+        }
+        const next = afterTurn + 1;
+        return next < this.turns.length ? next : null;
     }
 
     /** Snapshot pre-combat Poise, apply combat-start Poise/Token modifiers, sync Poise order, and enter Round 1 Planning. */
@@ -107,85 +136,178 @@ export class PaintedLandsCombat extends Combat {
     }
 
     /**
-     * Advance to the next round's Planning Phase (`turn: null`):
-     * 1. Apply the end-of-round +5 * round Poise ramp once per round (guarded by lastRampRound so Next -> Prev -> Next
-     *    never double-grants).
-     * 2. Re-sync Poise initiatives so the tracker shows the new round's Poise order during Planning.
+     * Grant the end-of-round `+5 * endedRound` Poise ramp once per round (guarded by `lastRampRound` so rewinding and
+     * re-advancing never double-grants) and post an undoable chat summary.
+     */
+    async applyRoundEndPoiseRamp(endedRound: number): Promise<void> {
+        if (endedRound < 1) return;
+        const flags = (this.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+        const lastRampRound = Number(flags?.lastRampRound ?? 0);
+        if (endedRound <= lastRampRound) return;
+
+        const gain = roundEndPoiseGain(endedRound);
+        const gainedNames: string[] = [];
+        const undoChanges: ActorUndoDelta[] = [];
+        const seen = new Set<string>();
+
+        for (const combatant of this.combatants) {
+            const actor = combatant.actor as Actor.Implementation | null;
+            if (!actor || !actor.id || seen.has(actor.id)) continue;
+            seen.add(actor.id);
+            const sys = actor.system as unknown as CharacterModel;
+            if (sys.health.value <= 0) continue;
+            const nextPoise = clampPoise(sys.poise.value + gain);
+            const actualDelta = nextPoise - sys.poise.value;
+            if (actualDelta !== 0) {
+                await actor.update({ "system.poise.value": nextPoise } as never);
+                undoChanges.push({ actorUuid: actor.uuid!, poiseDelta: actualDelta });
+            }
+            gainedNames.push(`${combatant.name} (${nextPoise})`);
+        }
+
+        await this.update({
+            [`flags.${SYSTEM_ID}.lastRampRound`]: endedRound,
+            [`flags.${SYSTEM_ID}.readyList`]: [],
+        } as never);
+
+        if (gainedNames.length) {
+            const undo: UndoRecord = { actorChanges: undoChanges };
+            const html = `
+                <div class="pl-card pl-round-card">
+                    <header class="pl-card-header">
+                        <span class="pl-card-title">End of Round ${endedRound}</span>
+                        <span class="pl-badge pl-badge-gain">+${gain} Poise</span>
+                    </header>
+                    <div class="pl-card-body">
+                        <p>Living combatants gained <strong>+${gain} Poise</strong>:</p>
+                        <p class="pl-round-roster">${gainedNames.map(esc).join(" · ")}</p>
+                        <p class="pl-hint">Make any Poise adjustments needed, then open Round ${endedRound + 1} for planning.</p>
+                    </div>
+                    <footer class="pl-card-footer pl-footer-right">
+                        <button type="button" class="pl-btn pl-btn-undo" data-action="undo" title="Undo round Poise gain">
+                            <i class="fa-solid fa-rotate-left"></i>
+                        </button>
+                    </footer>
+                </div>
+            `;
+            await ChatMessage.create({
+                content: html,
+                flags: { [SYSTEM_ID]: { undo } },
+            } as never);
+        }
+    }
+
+    /**
+     * Finish the current round and enter Between Rounds (`turn: null, phase: "between"`). Applies the end-of-round
+     * Poise ramp without re-rolling initiatives yet so the GM can adjust Poise before opening the next round.
+     */
+    async finishRound(): Promise<this> {
+        if (!this.started || !this.id || this.phase === "between" || finishRoundInFlight.has(this.id)) return this;
+        finishRoundInFlight.add(this.id);
+        try {
+            await this.applyRoundEndPoiseRamp(this.round);
+            await this.update({
+                round: this.round,
+                turn: null,
+                [`flags.${SYSTEM_ID}.phase`]: "between",
+                [`flags.${SYSTEM_ID}.readyList`]: [],
+            } as never);
+        } finally {
+            finishRoundInFlight.delete(this.id);
+        }
+        return this;
+    }
+
+    /**
+     * Open the next round for Planning (`round + 1, turn: null, phase: "planning"`):
+     * 1. If the ending round's Poise ramp hasn't fired yet (e.g. GM clicked Next Round mid-round), apply it now.
+     * 2. Re-roll / sync initiatives from everyone's current Poise (capturing any manual between-round adjustments).
+     * 3. Advance into the next round's Planning Phase.
      */
     override async nextRound(): Promise<this> {
         const endedRound = this.round;
         if (endedRound >= 1) {
-            const flags = (this.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
-            const lastRampRound = Number(flags?.lastRampRound ?? 0);
-
-            if (endedRound > lastRampRound) {
-                const gain = roundEndPoiseGain(endedRound);
-                const gainedNames: string[] = [];
-                const undoChanges: ActorUndoDelta[] = [];
-                const seen = new Set<string>();
-
-                for (const combatant of this.combatants) {
-                    const actor = combatant.actor as Actor.Implementation | null;
-                    if (!actor || !actor.id || seen.has(actor.id)) continue;
-                    seen.add(actor.id);
-                    const sys = actor.system as unknown as CharacterModel;
-                    if (sys.health.value <= 0) continue;
-                    const nextPoise = clampPoise(sys.poise.value + gain);
-                    const actualDelta = nextPoise - sys.poise.value;
-                    if (actualDelta !== 0) {
-                        await actor.update({ "system.poise.value": nextPoise } as never);
-                        undoChanges.push({ actorUuid: actor.uuid!, poiseDelta: actualDelta });
-                    }
-                    gainedNames.push(`${combatant.name} (${nextPoise})`);
-                }
-
-                await this.update({
-                    [`flags.${SYSTEM_ID}.lastRampRound`]: endedRound,
-                    [`flags.${SYSTEM_ID}.readyList`]: [],
-                } as never);
-
-                if (gainedNames.length) {
-                    const undo: UndoRecord = { actorChanges: undoChanges };
-                    const html = `
-                        <div class="pl-card pl-round-card">
-                            <header class="pl-card-header">
-                                <span class="pl-card-title">End of Round ${endedRound}</span>
-                                <span class="pl-badge pl-badge-gain">+${gain} Poise</span>
-                            </header>
-                            <div class="pl-card-body">
-                                <p>Living combatants gained <strong>+${gain} Poise</strong> and turn order updated:</p>
-                                <p class="pl-round-roster">${gainedNames.map(esc).join(" · ")}</p>
-                            </div>
-                            <footer class="pl-card-footer pl-footer-right">
-                                <button type="button" class="pl-btn pl-btn-undo" data-action="undo" title="Undo round Poise gain">
-                                    <i class="fa-solid fa-rotate-left"></i>
-                                </button>
-                            </footer>
-                        </div>
-                    `;
-                    await ChatMessage.create({
-                        content: html,
-                        flags: { [SYSTEM_ID]: { undo } },
-                    } as never);
-                }
-            } else {
-                await this.update({ [`flags.${SYSTEM_ID}.readyList`]: [] } as never);
-            }
-
+            await this.applyRoundEndPoiseRamp(endedRound);
             await this.syncPoiseInitiatives();
+            await this.update({
+                [`flags.${SYSTEM_ID}.phase`]: "planning",
+                [`flags.${SYSTEM_ID}.readyList`]: [],
+            } as never);
         }
         return super.nextRound();
     }
 
-    /** Stepping back from turn 0 returns to this round's Planning Phase; stepping back from Planning goes to the previous round. */
-    override async previousTurn(): Promise<this> {
-        if (this.round === 0) return this;
-        if (this.turn === 0) {
-            await this.update({ round: this.round, turn: null } as never);
+    /**
+     * Advance through the round's phases:
+     * - Planning -> turn 0 (GM only)
+     * - Turn Order -> next eligible combatant, or Between Rounds when the last combatant finishes (relayed to GM for players)
+     * - Between Rounds -> opens the next round for Planning (GM only)
+     */
+    override async nextTurn(): Promise<this> {
+        if (this.round === 0) return this.startCombat();
+
+        if (this.phase === "between") {
+            if (!game.user?.isGM) {
+                ui.notifications?.info("Waiting for the GM to open the next round for planning.");
+                return this;
+            }
+            return this.nextRound();
+        }
+
+        if (this.phase === "planning") {
+            if (!game.user?.isGM) {
+                ui.notifications?.info("Waiting for the GM to start the round's turn order.");
+                return this;
+            }
+            const firstTurn = this.nextEligibleTurn(-1);
+            if (firstTurn === null) return this.finishRound();
+            await this.update({
+                round: this.round,
+                turn: firstTurn,
+                [`flags.${SYSTEM_ID}.phase`]: "turns",
+            } as never);
             return this;
         }
-        if (this.turn === null) {
-            return this.previousRound();
+
+        const nextIdx = this.nextEligibleTurn(this.turn ?? -1);
+        if (nextIdx === null) {
+            await requestFinishRound(this.id!);
+            return this;
+        }
+        return super.nextTurn();
+    }
+
+    /** Step backward monotonically: Between -> last turn -> ... -> turn 0 -> Planning -> previous round's Between (or Round 0). */
+    override async previousTurn(): Promise<this> {
+        if (this.round === 0) return this;
+        if (this.phase === "between") {
+            if (!game.user?.isGM) return this;
+            const lastTurn = this.turns.length > 0 ? this.turns.length - 1 : null;
+            await this.update({
+                round: this.round,
+                turn: lastTurn,
+                [`flags.${SYSTEM_ID}.phase`]: lastTurn === null ? "planning" : "turns",
+            } as never);
+            return this;
+        }
+        if (this.phase === "planning") {
+            if (!game.user?.isGM) return this;
+            if (this.round === 1) return this.previousRound();
+            await this.update({
+                round: this.round - 1,
+                turn: null,
+                [`flags.${SYSTEM_ID}.phase`]: "between",
+            } as never);
+            return this;
+        }
+        if (this.turn === 0) {
+            if (!game.user?.isGM) return this;
+            await this.update({
+                round: this.round,
+                turn: null,
+                [`flags.${SYSTEM_ID}.phase`]: "planning",
+            } as never);
+            return this;
         }
         return super.previousTurn();
     }
@@ -292,13 +414,19 @@ export class PaintedLandsCombat extends Combat {
 /** Register Combat lifecycle & Tracker UI hooks (Planning Phase entry + Blind Planning bar). */
 export function registerCombatHooks(): void {
     // Enter every round in Planning Phase (`turn: null`, nobody's turn yet) until Reveal Round or Next Turn begins turns.
-    Hooks.on("combatStart" as never, ((combat: Combat, updateData: { round?: number; turn?: number | null }) => {
-        if (combat instanceof PaintedLandsCombat) updateData.turn = null;
+    Hooks.on("combatStart" as never, ((combat: Combat, updateData: Record<string, unknown>) => {
+        if (combat instanceof PaintedLandsCombat) {
+            updateData.turn = null;
+            updateData[`flags.${SYSTEM_ID}.phase`] = "planning";
+        }
     }) as never);
     Hooks.on(
         "combatRound" as never,
-        ((combat: Combat, updateData: { round?: number; turn?: number | null }, options?: { direction?: number }) => {
-            if (combat instanceof PaintedLandsCombat && options?.direction === 1) updateData.turn = null;
+        ((combat: Combat, updateData: Record<string, unknown>, options?: { direction?: number }) => {
+            if (combat instanceof PaintedLandsCombat && options?.direction === 1) {
+                updateData.turn = null;
+                updateData[`flags.${SYSTEM_ID}.phase`] = "planning";
+            }
         }) as never,
     );
 
@@ -315,24 +443,48 @@ export function registerCombatHooks(): void {
         const bar = document.createElement("div");
         bar.className = "pl-tracker-bar";
 
-        if (combat.started && combat.turn === null) {
-            const flags = (combat.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
-            const readyCount = Array.isArray(flags?.readyList) ? flags.readyList.length : 0;
+        if (combat.phase === "between") {
             const badge = document.createElement("span");
-            badge.className = "pl-badge pl-badge-warn";
-            badge.textContent = `Planning · ${readyCount}/${combat.combatants.size} Ready`;
+            badge.className = "pl-badge";
+            badge.textContent = `After Round ${combat.round}`;
             bar.appendChild(badge);
-        }
 
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "pl-open-planning";
-        btn.title = "Open Blind Round Planning";
-        btn.innerHTML = `<i class="fa-solid fa-eye-slash"></i> Plan Round`;
-        btn.addEventListener("click", () => {
-            void import("../apps/blind-planning.ts").then(({ openBlindPlanning }) => openBlindPlanning());
-        });
-        bar.appendChild(btn);
+            if (game.user?.isGM) {
+                const nextBtn = document.createElement("button");
+                nextBtn.type = "button";
+                nextBtn.className = "pl-open-next-round pl-btn-use";
+                nextBtn.title = `Sync initiatives from current Poise and open Round ${combat.round + 1} for planning`;
+                nextBtn.innerHTML = `<i class="fa-solid fa-play"></i> Open Round ${combat.round + 1} Planning`;
+                nextBtn.addEventListener("click", () => {
+                    void combat.nextRound();
+                });
+                bar.appendChild(nextBtn);
+            } else {
+                const wait = document.createElement("span");
+                wait.className = "pl-muted";
+                wait.textContent = "Between rounds…";
+                bar.appendChild(wait);
+            }
+        } else {
+            if (combat.phase === "planning") {
+                const flags = (combat.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+                const readyCount = Array.isArray(flags?.readyList) ? flags.readyList.length : 0;
+                const badge = document.createElement("span");
+                badge.className = "pl-badge pl-badge-warn";
+                badge.textContent = `Planning · ${readyCount}/${combat.combatants.size} Ready`;
+                bar.appendChild(badge);
+            }
+
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "pl-open-planning";
+            btn.title = "Open Blind Round Planning";
+            btn.innerHTML = `<i class="fa-solid fa-eye-slash"></i> Plan Round`;
+            btn.addEventListener("click", () => {
+                void import("../apps/blind-planning.ts").then(({ openBlindPlanning }) => openBlindPlanning());
+            });
+            bar.appendChild(btn);
+        }
 
         header.appendChild(bar);
     });

@@ -376,15 +376,27 @@ test("combat lifecycle: Planning phase before turns, Bleed timing, Poise reversa
         // previousTurn from turn 0 returns to Round 1 Planning Phase (turn === null)
         await combat.previousTurn();
         equal(combat.round, 1, "still Round 1");
-        equal(combat.turn, null, "previousTurn from turn 0 returns to Planning Phase");
+        equal(combat.phase, "planning", "previousTurn from turn 0 returns to Planning Phase");
 
-        // Reversal test: Hero drops Poise to 30 (below Bandit's 45) -> Round 2 enters Planning Phase, then starts on Bandit!
+        // Advance through both turns of Round 1 -> ending the last turn enters Between Rounds (After Round 1)
+        await combat.nextTurn(); // turn 0 (Hero)
+        equal(combat.turn, 0);
+        await combat.nextTurn(); // turn 1 (Bandit, last combatant)
+        equal(combat.turn, 1);
+        await combat.nextTurn(); // last combatant ends turn -> Between Rounds!
+        await until(() => combat.phase === "between" && fx.hero.system.poise.value === 65 && fx.enemy.system.poise.value === 50);
+        equal(combat.round, 1, "Between Rounds stays on Round 1 until GM explicitly opens Round 2");
+        equal(combat.turn, null, "nobody's turn while Between Rounds");
+        // Initiatives are NOT re-rolled yet while Between Rounds
+        equal(cHero.initiative, 60, "initiatives not re-rolled until GM opens Round 2 Planning");
+
+        // GM adjusts Hero's Poise down to 30 while Between Rounds, then explicitly clicks Open Round 2 Planning!
         await fx.hero.update({ "system.poise.value": 30 });
-        await combat.nextRound();
-        await until(() => fx.hero.system.poise.value === 35 && fx.enemy.system.poise.value === 50);
-        equal(combat.round, 2, "advanced to Round 2");
+        const openNextBtn = await until(() => document.querySelector('#painted-lands-blind-planning [data-action="openNextRound"]'));
+        openNextBtn.click();
+        await until(() => combat.round === 2 && combat.phase === "planning" && cHero.initiative === 30 && cEnemy.initiative === 50);
         equal(combat.turn, null, "Round 2 starts in Planning Phase (nobody's turn yet)");
-        equal(combat.combatant, null, "no active combatant during Round 2 Planning");
+        equal(fx.hero.system.poise.value, 30, "opening Round 2 did NOT double-grant Round 1's +5 Poise");
 
         // Begin Round 2 turn order -> Bandit (50) acts FIRST at turn 0!
         await combat.nextTurn();
@@ -395,9 +407,9 @@ test("combat lifecycle: Planning phase before turns, Bleed timing, Poise reversa
         await combat.previousRound();
         await combat.nextRound();
         await new Promise((r) => setTimeout(r, 200));
-        equal(fx.hero.system.poise.value, 35, "rewinding and re-advancing did not double-grant Poise");
+        equal(fx.hero.system.poise.value, 30, "rewinding and re-advancing did not double-grant Poise");
         equal(fx.enemy.system.poise.value, 50, "Bandit Poise unchanged on re-advance");
-        equal(combat.turn, null, "re-entering Round 2 lands in Planning Phase");
+        equal(combat.phase, "planning", "re-entering Round 2 lands in Planning Phase");
 
         // Late joiner gets snapshot + armor penalty + shield token; removing cleans them up!
         const late = fx.trackActor(

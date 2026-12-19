@@ -2,6 +2,10 @@
   {{#if hasCombat}}
   <header class="pl-planning-header">
     <div class="pl-planning-status">
+      {{#if isBetween}}
+      <strong>After Round {{round}}</strong>
+      <span class="pl-badge">Between Rounds</span>
+      {{else}}
       <strong>Round {{round}}</strong>
       {{#if midRound}}
       <span class="pl-badge pl-badge-gain">In Turn Order</span>
@@ -9,22 +13,35 @@
       <span class="pl-badge pl-badge-warn">Planning Phase</span>
       {{/if}}
       <span class="pl-muted">· {{readyCount}} / {{totalCount}} Ready</span>
+      {{/if}}
     </div>
     {{#if isGM}}
     <div class="pl-row-actions">
+      {{#if isBetween}}
+      <button type="button" class="pl-btn-use" data-action="openNextRound" title="Sync initiatives from everyone's current Poise and open Round {{nextRound}} for planning">
+        <i class="fa-solid fa-play"></i> Open Round {{nextRound}} Planning
+      </button>
+      {{else}}
       <button type="button" class="pl-btn-sm" data-action="syncPoise" {{#if midRound}}disabled title="Turn order is locked once the round's turns have begun"{{else}}title="Sync Combat Tracker turn order to current Poise"{{/if}}>
         <i class="fa-solid fa-arrow-down-9-1"></i> Sync Poise
       </button>
       <button type="button" class="pl-btn-use" data-action="revealRound" {{#if (eq readyCount 0)}}disabled{{/if}} title="{{#if isPlanning}}Reveal all queued actions sorted by Poise and begin turn order{{else}}Reveal queued actions without changing the current turn{{/if}}">
         <i class="fa-solid fa-eye"></i> {{#if isPlanning}}Reveal &amp; Start Round{{else}}Reveal Actions{{/if}}
       </button>
+      {{/if}}
     </div>
     {{/if}}
   </header>
 
+  {{#if isBetween}}
+  <p class="pl-hint">
+    Round {{round}} has ended. Make any Poise adjustments needed, then {{#if isGM}}click <strong>Open Round {{nextRound}} Planning</strong> to re-roll initiatives from current Poise and begin planning{{else}}wait for the GM to open Round {{nextRound}} for planning{{/if}}.
+  </p>
+  {{else}}
   <p class="pl-hint">
     Before each round's turns begin, every combatant secretly picks their Move or Action and locks in Ready. When the GM clicks <strong>Reveal &amp; Start Round</strong>, all actions are posted in Poise order and turn 1 begins.
   </p>
+  {{/if}}
 
   <div class="pl-planning-list">
     {{#each rows as |row|}}
@@ -32,13 +49,16 @@
       <div class="pl-planning-top">
         <span class="pl-planning-name">{{row.name}}</span>
         <span class="pl-badge">Poise {{row.poise}}</span>
-        {{#if row.ready}}
-        <span class="pl-badge pl-badge-gain"><i class="fa-solid fa-check"></i> Ready</span>
-        {{else}}
-        <span class="pl-badge pl-badge-muted">Planning…</span>
-        {{/if}}
+        {{#unless ../isBetween}}
+          {{#if row.ready}}
+          <span class="pl-badge pl-badge-gain"><i class="fa-solid fa-check"></i> Ready</span>
+          {{else}}
+          <span class="pl-badge pl-badge-muted">Planning…</span>
+          {{/if}}
+        {{/unless}}
       </div>
 
+      {{#unless ../isBetween}}
       {{#if row.isOwner}}
       <div class="pl-planning-controls">
         <select name="presetAction">
@@ -56,6 +76,7 @@
         {{/if}}
       </div>
       {{/if}}
+      {{/unless}}
     </div>
     {{/each}}
   </div>

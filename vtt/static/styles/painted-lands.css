@@ -1187,7 +1187,8 @@
     padding: 4px 6px 2px;
 }
 
-.pl-open-planning {
+.pl-open-planning,
+.pl-open-next-round {
     font-size: 0.78rem;
     padding: 2px 8px;
     height: 24px;

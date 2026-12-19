@@ -6,6 +6,7 @@
  */
 import { SYSTEM_ID } from "./config.ts";
 import { performUndo } from "./chat/undo.ts";
+import type { PaintedLandsCombat } from "./documents/combat.ts";
 import { deleteExisting } from "./documents/delete-existing.ts";
 import {
     applyHitToActor,
@@ -41,7 +42,8 @@ type SocketPacket =
     | { type: "planSubmit"; payload: PlanSubmitPayload }
     | { type: "planClear"; payload: PlanClearPayload }
     | { type: "spendCardAccuracyToken"; messageId: string }
-    | { type: "spendCardArmorToken"; messageId: string; targetActorUuid: string };
+    | { type: "spendCardArmorToken"; messageId: string; targetActorUuid: string }
+    | { type: "finishRound"; combatId: string; requesterId: string };
 
 /** Run a hit application locally if we own the actor, otherwise relay to the active GM. */
 export async function requestHit(actor: Actor.Implementation, payload: HitPayload): Promise<void> {
@@ -106,6 +108,20 @@ export async function requestSpendCardArmorToken(messageId: string, targetActorU
     return emitToGM({ type: "spendCardArmorToken", messageId, targetActorUuid });
 }
 
+/**
+ * End the current round when the last combatant finishes their turn. Players lack permission to update enemy actors
+ * or Combat flags, so non-GM players relay this to the active GM to apply the round-end Poise ramp and enter the
+ * Between Rounds state.
+ */
+export async function requestFinishRound(combatId: string): Promise<void> {
+    if (game.user?.isGM) {
+        const combat = game.combats?.get(combatId) as PaintedLandsCombat | undefined;
+        if (combat) await combat.finishRound();
+        return;
+    }
+    return emitToGM({ type: "finishRound", combatId, requesterId: game.user?.id ?? "" });
+}
+
 function emitToGM(packet: SocketPacket): void {
     if (!game.users?.activeGM) {
         ui.notifications?.warn("A GM must be online for that.");
@@ -160,6 +176,23 @@ export function registerSocket(): void {
                 case "spendCardArmorToken": {
                     const { spendArmorTokenOnCard } = await import("./chat/card.ts");
                     await spendArmorTokenOnCard(packet.messageId, packet.targetActorUuid);
+                    return;
+                }
+                case "finishRound": {
+                    const combat = game.combats?.get(packet.combatId) as PaintedLandsCombat | undefined;
+                    if (!combat || !combat.started || combat.turn === null) return;
+                    const requester = game.users?.get(packet.requesterId);
+                    if (!requester) return;
+                    const ownsCurrent = Boolean(
+                        requester.isGM ||
+                            combat.combatant?.actor?.testUserPermission(
+                                requester as never,
+                                CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER,
+                            ),
+                    );
+                    if (!ownsCurrent) return;
+                    if (combat.nextEligibleTurn(combat.turn) !== null) return;
+                    await combat.finishRound();
                     return;
                 }
             }

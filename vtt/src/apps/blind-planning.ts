@@ -83,8 +83,8 @@ function enqueueGmPlan<T>(fn: () => Promise<T>): Promise<T> {
 export function gmRecordPlan(payload: PlanSubmitPayload): Promise<void> {
     return enqueueGmPlan(async () => {
         if (!game.user?.isGM) return;
-        const combat = game.combats?.get(payload.combatId);
-        if (!combat) return;
+        const combat = game.combats?.get(payload.combatId) as PaintedLandsCombat | undefined;
+        if (!combat || combat.phase === "between") return;
 
         const plans = readGmPlans().filter(
             (p) => !(p.combatId === payload.combatId && p.round === payload.round && p.combatantId === payload.combatantId),
@@ -141,6 +141,10 @@ export function gmPurgeCombatPlans(combatId: string): Promise<void> {
 export function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.Implementation | null> {
     return enqueueGmPlan(async () => {
         if (!game.user?.isGM) return null;
+        if (combat.phase === "between") {
+            ui.notifications?.warn(`Round ${combat.round} has ended. Open Round ${combat.round + 1} for planning first.`);
+            return null;
+        }
         const round = combat.round || 1;
         const allPlans = readGmPlans();
         const roundPlans = allPlans
@@ -232,6 +236,7 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
             clearPlan: BlindPlanningApp.#onClearPlan as ActionHandler,
             revealRound: BlindPlanningApp.#onRevealRound as ActionHandler,
             syncPoise: BlindPlanningApp.#onSyncPoise as ActionHandler,
+            openNextRound: BlindPlanningApp.#onOpenNextRound as ActionHandler,
         },
     };
 
@@ -313,15 +318,18 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
             })
             .sort((a, b) => b.poise - a.poise);
 
-        const isPlanning = Boolean(!combat.started || combat.turn === null);
-        const midRound = Boolean(combat.started && combat.turn !== null);
+        const isBetween = combat.phase === "between";
+        const isPlanning = combat.phase === "planning" || combat.phase === "idle";
+        const midRound = combat.phase === "turns";
 
         return {
             ...context,
             hasCombat: true,
             combatId: combat.id,
             round,
+            nextRound: round + 1,
             started: combat.started,
+            isBetween,
             isPlanning,
             midRound,
             isGM: Boolean(game.user?.isGM),
@@ -346,6 +354,10 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
     static async #onLockIn(this: BlindPlanningApp, _event: PointerEvent, target: HTMLElement): Promise<void> {
         const combat = activeCombat();
         if (!combat) return;
+        if (combat.phase === "between") {
+            ui.notifications?.warn(`Round ${combat.round} has ended — wait for the GM to open Round ${combat.round + 1} planning.`);
+            return;
+        }
         const row = target.closest<HTMLElement>("[data-combatant-id]");
         const combatantId = row?.dataset.combatantId;
         if (!combatantId) return;
@@ -401,11 +413,18 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
     static async #onSyncPoise(this: BlindPlanningApp): Promise<void> {
         const combat = activeCombat();
         if (!combat) return;
-        if (combat.started && combat.turn !== null) {
+        if (combat.phase === "turns") {
             ui.notifications?.warn("Turn order is fixed for the round once turns have begun.");
             return;
         }
         await combat.syncPoiseInitiatives();
+        this.refresh();
+    }
+
+    static async #onOpenNextRound(this: BlindPlanningApp): Promise<void> {
+        const combat = activeCombat();
+        if (!combat || !game.user?.isGM) return;
+        await combat.nextRound();
         this.refresh();
     }
 
