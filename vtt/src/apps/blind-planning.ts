@@ -388,7 +388,7 @@ export async function openCombatantPlanDialog(
     const result = (await foundry.applications.api.DialogV2.wait({
         id: `painted-lands-plan-${combatant.id}`,
         classes: [SYSTEM_ID],
-        position: { width: 420 },
+        position: { width: 480 },
         window: { title: `Plan Round ${round} — ${combatant.name}` },
         content,
         buttons,

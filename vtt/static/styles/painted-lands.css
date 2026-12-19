@@ -382,8 +382,20 @@ tr.draggable:hover .pl-drag-handle {
     opacity: 1;
 }
 
+.pl-plan-dialog .form-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pl-plan-dialog .form-group label {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 .pl-plan-dialog select,
 .pl-plan-dialog input[type="text"] {
+    flex: 1;
     width: 100%;
     max-width: 100%;
     min-width: 0;
