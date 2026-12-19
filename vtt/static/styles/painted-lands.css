@@ -389,7 +389,7 @@ tr.draggable:hover .pl-drag-handle {
 }
 
 .pl-plan-dialog .form-group label {
-    flex: 0 0 auto;
+    flex: 0 0 165px;
     white-space: nowrap;
 }
 
