@@ -55,24 +55,11 @@
       </div>
     </div>
 
+    {{#if (or system.dualWielding system.wieldingShield)}}
     <div class="pl-status-strip">
-      <label class="pl-inline-field">
-        <span>Position</span>
-        <select name="system.position">
-          {{#each combatLines as |line|}}
-          <option value="{{line.key}}" {{#if (eq ../system.position line.key)}}selected{{/if}}>{{line.label}}</option>
-          {{/each}}
-        </select>
-      </label>
-      {{#if (eq system.position "special")}}
-      <input class="pl-special-pos" type="text" name="system.specialPosition" value="{{system.specialPosition}}" placeholder="Special position (e.g. Behind rock, In water)" />
-      {{/if}}
-      <label class="pl-inline-check">
-        <input type="checkbox" name="system.mounted" {{checked system.mounted}} />
-        <span>Mounted{{#if system.effectiveMounted}}{{#unless system.mounted}} (via Gear){{/unless}}{{/if}}</span>
-      </label>
       {{#if system.dualWielding}}<span class="pl-chip">Dual Wielding</span>{{/if}}
       {{#if system.wieldingShield}}<span class="pl-chip">Shield</span>{{/if}}
     </div>
+    {{/if}}
   </div>
 </header>

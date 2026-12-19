@@ -1,7 +1,6 @@
 import {
     ARMOR_TIERS,
     BASIC_ACTIONS,
-    COMBAT_LINES,
     EQUIPMENT_SLOT_ORDER,
     EQUIPMENT_SLOTS,
     MAGIC_SKILL_KEYS,
@@ -477,7 +476,6 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             planDraftNotes: draft.notes,
             planCanLockIn: Boolean(draft.preset.trim() || draft.notes.trim()),
             planRevealedText: inTurns ? planCtx?.revealedText ?? "" : "",
-            combatLines: Object.entries(COMBAT_LINES).map(([key, label]) => ({ key, label })),
             effectiveArmorLabel: ARMOR_TIERS[sys.effectiveArmorTier]?.label ?? "No Armor",
             vagabondSkills,
             weaponSkills,
