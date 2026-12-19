@@ -107,16 +107,6 @@ export class PaintedLandsCombat extends Combat {
         return flags?.phase === "between" ? "between" : "planning";
     }
 
-    /** True when the combat has started and the current round is in its Planning Phase (nobody's turn yet). */
-    get isPlanningPhase(): boolean {
-        return this.phase === "planning";
-    }
-
-    /** True when the current round has finished and we are waiting for the GM to open the next round for planning. */
-    get isBetweenRounds(): boolean {
-        return this.phase === "between";
-    }
-
     /** Index of the next eligible combatant after `afterTurn` in the current round, or `null` if the round is done. */
     nextEligibleTurn(afterTurn: number): number | null {
         if (this.settings.skipDefeated) {

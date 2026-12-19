@@ -29,8 +29,7 @@
     "Actor": {
       "character": {
         "htmlFields": [
-          "details.biography",
-          "details.physicalFeatures"
+          "details.biography"
         ]
       }
     },

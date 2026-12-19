@@ -78,7 +78,6 @@ export interface MoveCardState {
     maneuver: string;
     aoe: string;
     positionalNote: string;
-    requirements: string[];
     notes: string[];
     /** Tuples of [targetActorUuid, targetName, count] for defenders who spent Armor Tokens against this card. */
     armorTokenSpends: [string, string, number][];
@@ -879,7 +878,6 @@ export async function executeMove(
         maneuver: auto.maneuver,
         aoe: auto.aoe,
         positionalNote: auto.positionalNote,
-        requirements: [...move.additionalRequirements],
         notes: [...auto.notes],
         armorTokenSpends: [],
     };

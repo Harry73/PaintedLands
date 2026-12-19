@@ -306,15 +306,19 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
                 : draft.preset
             : "";
         const revealedPreset = inTurns ? planCtx?.revealedPreset || planCtx?.revealedText || "" : "";
+        const planFlags = (actionName: string) => ({
+            isLockedPlan: Boolean(showLockedSummary && planCtx?.lockedPreset === actionName),
+            isSelectedPlan: Boolean(inPlanning && !showLockedSummary && draft.preset === actionName),
+            isRevealedPlan: Boolean(
+                inTurns && (revealedPreset === actionName || planCtx?.revealedText.startsWith(`${actionName} — `)),
+            ),
+        });
 
         // Moves sorted by user drag-and-drop `item.sort` (tiebreak rulebook `order`); equipped mainhand weapon's skill group comes first.
         const toMoveRow = (item: Item.Implementation) => {
             const ms = item.system as unknown as MoveModel;
             const poiseCheck = checkMovePoiseEligibility(ms, sys.poise.value);
             const name = item.name ?? "Move";
-            const isLockedPlan = Boolean(showLockedSummary && planCtx?.lockedPreset === name);
-            const isSelectedPlan = Boolean(inPlanning && !showLockedSummary && draft.preset === name);
-            const isRevealedPlan = Boolean(inTurns && (revealedPreset === name || planCtx?.revealedText.startsWith(`${name} — `)));
             return {
                 id: item.id!,
                 name,
@@ -330,9 +334,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
                 poiseNegative: ms.poiseCost < 0,
                 metPoise: poiseCheck.eligible,
                 poiseIneligibleReason: poiseCheck.reason,
-                isLockedPlan,
-                isSelectedPlan,
-                isRevealedPlan,
+                ...planFlags(name),
                 summary: summarizeMove(ms),
                 additionalRequirements: ms.additionalRequirements.map((r) => r.trim()).filter(Boolean),
                 effects: ms.effects,
@@ -358,7 +360,6 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             .filter((i) => i.type === "spell")
             .map((item) => {
                 const ss = item.system as unknown as SpellModel;
-                const planValue = `Cast ${item.name}`;
                 return {
                     id: item.id!,
                     name: item.name,
@@ -373,11 +374,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
                     spiritualRequirement: ss.spiritualRequirement,
                     options: ss.options,
                     description: ss.description,
-                    isLockedPlan: Boolean(showLockedSummary && planCtx?.lockedPreset === planValue),
-                    isSelectedPlan: Boolean(inPlanning && !showLockedSummary && draft.preset === planValue),
-                    isRevealedPlan: Boolean(
-                        inTurns && (revealedPreset === planValue || planCtx?.revealedText.startsWith(`${planValue} — `)),
-                    ),
+                    ...planFlags(`Cast ${item.name}`),
                 };
             });
 
@@ -385,11 +382,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
 
         const basicActions = BASIC_ACTIONS.map((ba) => ({
             ...ba,
-            isLockedPlan: Boolean(showLockedSummary && planCtx?.lockedPreset === ba.name),
-            isSelectedPlan: Boolean(inPlanning && !showLockedSummary && draft.preset === ba.name),
-            isRevealedPlan: Boolean(
-                inTurns && (revealedPreset === ba.name || planCtx?.revealedText.startsWith(`${ba.name} — `)),
-            ),
+            ...planFlags(ba.name),
         }));
 
         // Equipment grouped by slot in canonical order, showing empty slots too.
@@ -457,7 +450,6 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
         }
 
         const { TextEditor } = foundry.applications.ux;
-        const enrichedPhysical = await TextEditor.enrichHTML(sys.details.physicalFeatures ?? "");
         const enrichedBio = await TextEditor.enrichHTML(sys.details.biography ?? "");
 
         return {
@@ -470,7 +462,6 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             editable: this.isEditable,
             maxTokens: MAX_TOKENS,
             canAddToken: sys.totalTokens < MAX_TOKENS,
-            hasCombat: Boolean(game.combat),
             inPlanning,
             planRound: planCtx?.round ?? 1,
             planIsReady: Boolean(planCtx?.isReady),
@@ -494,7 +485,6 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             equipmentEffects,
             traits: sys.details.traits,
             physicalTraits: sys.details.physicalTraits,
-            enrichedPhysical,
             enrichedBio,
         } as never;
     }
@@ -593,18 +583,21 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
         await this.plActor.useMove(item as Item.Implementation, { skipDialog: event.shiftKey });
     }
 
+    #togglePlanPreset(planCtx: NonNullable<ReturnType<typeof getActorCombatPlanContext>>, actionName: string): void {
+        const draft = this.#syncDraftForContext(planCtx);
+        const alreadySelected = (!planCtx.isReady || draft.dirty) && draft.preset === actionName;
+        draft.preset = alreadySelected ? "" : actionName;
+        draft.dirty = true;
+        void this.render({ parts: ["actions"] } as never);
+    }
+
     static async #onUseBasicAction(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
         const actionId = target.dataset.actionId;
         if (!actionId) return;
         const planCtx = getActorCombatPlanContext(this.plActor as unknown as Actor.Implementation);
         if (planCtx && planCtx.phase === "planning") {
             const action = BASIC_ACTIONS.find((a) => a.id === actionId);
-            if (!action) return;
-            const draft = this.#syncDraftForContext(planCtx);
-            const alreadySelected = (!planCtx.isReady || draft.dirty) && draft.preset === action.name;
-            draft.preset = alreadySelected ? "" : action.name;
-            draft.dirty = true;
-            void this.render({ parts: ["actions"] } as never);
+            if (action) this.#togglePlanPreset(planCtx, action.name);
             return;
         }
         await this.plActor.useBasicAction(actionId);
@@ -622,12 +615,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             ui.notifications?.warn(`${item.name} is unavailable (${check.reason}).`);
             return;
         }
-        const draft = this.#syncDraftForContext(planCtx);
-        const name = item.name ?? "Move";
-        const alreadySelected = (!planCtx.isReady || draft.dirty) && draft.preset === name;
-        draft.preset = alreadySelected ? "" : name;
-        draft.dirty = true;
-        void this.render({ parts: ["actions"] } as never);
+        this.#togglePlanPreset(planCtx, item.name ?? "Move");
     }
 
     static #onPlanSpell(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): void {
@@ -636,12 +624,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
         const id = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId ?? target.dataset.itemId;
         const item = id ? this.plActor.items.get(id) : null;
         if (!item) return;
-        const draft = this.#syncDraftForContext(planCtx);
-        const name = `Cast ${item.name}`;
-        const alreadySelected = (!planCtx.isReady || draft.dirty) && draft.preset === name;
-        draft.preset = alreadySelected ? "" : name;
-        draft.dirty = true;
-        void this.render({ parts: ["actions"] } as never);
+        this.#togglePlanPreset(planCtx, `Cast ${item.name}`);
     }
 
     static #onClearPlanDraft(this: PaintedLandsCharacterSheet): void {

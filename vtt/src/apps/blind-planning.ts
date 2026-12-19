@@ -41,7 +41,6 @@ interface StoredSecretPlan {
     poise: number;
     actionText: string;
     preset?: string;
-    moveId?: string;
 }
 
 /** Local-client memory keyed by `${combatId}:${round}:${combatantId}` so players see their own locked-in text for the current round only. */

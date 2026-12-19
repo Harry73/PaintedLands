@@ -450,7 +450,6 @@ try {
             maneuver: "",
             aoe: "",
             positionalNote: "",
-            requirements: [],
             notes: [],
             armorTokenSpends: [["Scene.abc.Token.xyz.Actor.target", "Bandit <Boss>", 1]],
         };

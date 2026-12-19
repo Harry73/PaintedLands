@@ -1,12 +1,10 @@
 import {
     ARMOR_TIERS,
-    COMBAT_LINES,
     MAX_POISE,
     MAX_TOKENS,
     MIN_POISE,
     REST_POISE,
     type ArmorTierKey,
-    type CombatLineKey,
     type WeaponSkillKey,
 } from "../config.ts";
 import { clampTokens } from "../rules/tokens.ts";
@@ -58,13 +56,6 @@ function defineCharacterSchema() {
                 initial: 0,
             }),
         }),
-        mounted: new fields.BooleanField({ required: true, initial: false }),
-        position: new fields.StringField({
-            required: true,
-            choices: Object.keys(COMBAT_LINES) as CombatLineKey[],
-            initial: "frontline",
-        }),
-        specialPosition: text(),
         skills: new fields.SchemaField({
             vagabond: new fields.SchemaField({
                 vigor: new fields.NumberField({ required: true, nullable: false, integer: true, min: 2, max: 5, initial: 3 }),
@@ -109,7 +100,6 @@ function defineCharacterSchema() {
                     }),
                 }),
             ),
-            physicalFeatures: new fields.HTMLField(),
             biography: new fields.HTMLField(),
         }),
     };
@@ -131,11 +121,8 @@ export interface CharacterBonuses {
     combatStartArmorTokens: number;
 }
 
-export class CharacterModel extends foundry.abstract.TypeDataModel<
-    ReturnType<typeof defineCharacterSchema>,
-    Actor.Implementation
-> {
-    bonuses: CharacterBonuses = {
+function emptyBonuses(): CharacterBonuses {
+    return {
         ac: 0,
         attack: 0,
         damageFlat: 0,
@@ -145,6 +132,13 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
         combatStartAccuracyTokens: 0,
         combatStartArmorTokens: 0,
     };
+}
+
+export class CharacterModel extends foundry.abstract.TypeDataModel<
+    ReturnType<typeof defineCharacterSchema>,
+    Actor.Implementation
+> {
+    bonuses: CharacterBonuses = emptyBonuses();
     ac = 6;
     attackBonus = 0;
     damageBonus = 0;
@@ -154,7 +148,6 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
     combatStartAccuracyTokens = 0;
     combatStartArmorTokens = 0;
     effectiveArmorTier: ArmorTierKey = "none";
-    effectiveMounted = false;
     totalTokens = 0;
     mainhandWeapon: WeaponSkillKey | "" = "";
     dualWielding = false;
@@ -165,16 +158,7 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
     }
 
     override prepareBaseData(): void {
-        this.bonuses = {
-            ac: 0,
-            attack: 0,
-            damageFlat: 0,
-            damageDice: 0,
-            damageReduction: 0,
-            combatStartPoise: 0,
-            combatStartAccuracyTokens: 0,
-            combatStartArmorTokens: 0,
-        };
+        this.bonuses = emptyBonuses();
         const clamped = clampTokens(this.tokens);
         this.tokens.accuracy = clamped.accuracy;
         this.tokens.armor = clamped.armor;
@@ -194,7 +178,6 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
         let equipStartPoise = 0;
         let equipStartAcc = 0;
         let equipStartArm = 0;
-        let hasEquippedMount = false;
         let mainCat: WeaponSkillKey | "" = "";
         let offCat: WeaponSkillKey | "" = "";
         let shield = false;
@@ -214,7 +197,6 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
             if (eq.slot === "armor" && eq.armorTier && eq.armorTier in ARMOR_TIERS) {
                 armorFromItem = eq.armorTier as ArmorTierKey;
             }
-            if (eq.slot === "mount") hasEquippedMount = true;
             if (eq.slot === "mainhand" && eq.weaponCategory) mainCat = eq.weaponCategory as WeaponSkillKey;
             if (eq.slot === "offhand") {
                 if (eq.isShield) shield = true;
@@ -232,7 +214,6 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
         this.combatStartPoiseMod = tierSpec.combatStartPoiseMod + equipStartPoise + this.bonuses.combatStartPoise;
         this.combatStartAccuracyTokens = Math.max(0, equipStartAcc + this.bonuses.combatStartAccuracyTokens);
         this.combatStartArmorTokens = Math.max(0, equipStartArm + this.bonuses.combatStartArmorTokens);
-        this.effectiveMounted = Boolean(this.mounted || hasEquippedMount);
         this.mainhandWeapon = mainCat;
         this.dualWielding = Boolean(mainCat && offCat && mainCat === offCat);
         this.wieldingShield = shield;
@@ -252,8 +233,6 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
             damageBonus: this.damageBonus,
             damageDiceBonus: this.damageDiceBonus,
             tokens: this.tokens,
-            mounted: this.effectiveMounted,
-            position: this.position,
             skills: this.skills,
         };
     }

@@ -63,14 +63,6 @@ export const EQUIPMENT_SLOT_ORDER: EquipmentSlotKey[] = [
     "other",
 ];
 
-export const COMBAT_LINES = {
-    frontline: "Frontline",
-    midline: "Midline",
-    backline: "Backline",
-    special: "Special Position",
-} as const;
-export type CombatLineKey = keyof typeof COMBAT_LINES;
-
 export const BASIC_ACTIONS = [
     {
         id: "basic-maneuver",

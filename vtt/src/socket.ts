@@ -27,7 +27,6 @@ export interface PlanSubmitPayload {
     actionText: string;
     /** Exact selected move/spell/basic-action label (for highlighting on the sheet). */
     preset?: string;
-    moveId?: string;
 }
 
 export interface PlanClearPayload {
