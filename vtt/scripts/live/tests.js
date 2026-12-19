@@ -496,6 +496,32 @@ test("shield & light armor: +1 Armor Token and -10 Poise at combat start", async
     }
 });
 
+test("character tokens display red Health (bar1) and blue Poise (bar2) bars", async () => {
+    const fx = await fixture();
+    try {
+        equal(fx.hero.prototypeToken.displayBars, CONST.TOKEN_DISPLAY_MODES.ALWAYS, "prototypeToken displays bars");
+        equal(fx.hero.prototypeToken.bar1.attribute, "health", "prototypeToken bar1 is health");
+        equal(fx.hero.prototypeToken.bar2.attribute, "poise", "prototypeToken bar2 is poise");
+
+        const tokData = (await fx.hero.getTokenDocument({ x: 300, y: 300 })).toObject();
+        const [placed] = await fx.scene.createEmbeddedDocuments("Token", [tokData]);
+        const bar1 = placed.getBarAttribute("bar1");
+        const bar2 = placed.getBarAttribute("bar2");
+        equal(bar1?.type, "bar", "bar1 resolves as a resource bar");
+        equal(bar1?.value, 40, "bar1 value is health.value");
+        equal(bar1?.max, 40, "bar1 max is health.max");
+        equal(bar2?.type, "bar", "bar2 resolves as a resource bar");
+        equal(bar2?.value, 60, "bar2 value is poise.value");
+        equal(bar2?.max, 100, "bar2 max is 100");
+
+        const tokObj = await until(() => canvas.tokens.get(placed.id));
+        assert(tokObj.bars.bar1.visible, "bar1 rendered visible on canvas");
+        assert(tokObj.bars.bar2.visible, "bar2 rendered visible on canvas");
+    } finally {
+        await fx.cleanup();
+    }
+});
+
 test("spell healing posts undoable recovery card", async () => {
     const fx = await fixture();
     try {

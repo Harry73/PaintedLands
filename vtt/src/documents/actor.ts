@@ -23,6 +23,33 @@ export class PaintedLandsActor extends Actor {
         return this.system as unknown as CharacterModel;
     }
 
+    /** Default new character tokens to always display Health (bar1) and Poise (bar2). */
+    protected override async _preCreate(...args: Parameters<Actor["_preCreate"]>) {
+        const allowed = await super._preCreate(...args);
+        if (allowed === false) return false;
+        const data = args[0] as {
+            prototypeToken?: {
+                displayBars?: number;
+                bar1?: { attribute?: string | null };
+                bar2?: { attribute?: string | null };
+            };
+        };
+        const prototypeToken: Record<string, unknown> = {};
+        if (data.prototypeToken?.displayBars === undefined) {
+            prototypeToken.displayBars = CONST.TOKEN_DISPLAY_MODES.ALWAYS;
+        }
+        if (data.prototypeToken?.bar1?.attribute === undefined) {
+            prototypeToken.bar1 = { attribute: "health" };
+        }
+        if (data.prototypeToken?.bar2?.attribute === undefined) {
+            prototypeToken.bar2 = { attribute: "poise" };
+        }
+        if (Object.keys(prototypeToken).length) {
+            this.updateSource({ prototypeToken } as never);
+        }
+        return allowed;
+    }
+
     async rollVagabondSkill(
         skillKey: VagabondSkillKey,
         options?: { skipDialog?: boolean },

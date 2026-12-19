@@ -26,6 +26,14 @@ Hooks.once("init", () => {
 
     registerBlindPlanningSettings();
 
+    game.settings?.register(SYSTEM_ID as never, "tokenBarsMigrated" as never, {
+        name: "Token Bars Migrated",
+        scope: "world",
+        config: false,
+        type: Boolean,
+        default: false,
+    } as never);
+
     // Documents & DataModels
     CONFIG.Actor.documentClass = PaintedLandsActor as never;
     CONFIG.Combat.documentClass = PaintedLandsCombat as never;
@@ -41,10 +49,28 @@ Hooks.once("init", () => {
 
     CONFIG.Actor.trackableAttributes = {
         character: {
-            bar: ["health"],
-            value: ["poise.value", "ac"],
+            bar: ["health", "poise"],
+            value: ["ac"],
         },
     };
+
+    // Token resource bar colors: Health (bar1) red, Poise (bar2) blue.
+    const tokenConfig = CONFIG.Token as unknown as {
+        barConfig?: {
+            bar1: { colors: { empty: unknown; full: unknown } };
+            bar2: { colors: { empty: unknown; full: unknown } };
+        };
+    };
+    if (tokenConfig.barConfig) {
+        tokenConfig.barConfig.bar1.colors = {
+            empty: foundry.utils.Color.from("#6b0f0f"),
+            full: foundry.utils.Color.from("#e03131"),
+        };
+        tokenConfig.barConfig.bar2.colors = {
+            empty: foundry.utils.Color.from("#163a70"),
+            full: foundry.utils.Color.from("#4ea8ff"),
+        };
+    }
 
     // Poise IS initiative; Combat#rollInitiative sets initiative directly from current Poise.
     CONFIG.Combat.initiative = { formula: "@poise.value", decimals: 0 };
@@ -100,5 +126,48 @@ Hooks.once("ready", () => {
     void effectsPanel.render({ force: true });
     (game as unknown as { paintedLands: Record<string, unknown> }).paintedLands.effectsPanel = effectsPanel;
 
+    if (game.user?.isActiveGM && !game.settings?.get(SYSTEM_ID as never, "tokenBarsMigrated" as never)) {
+        void migrateExistingTokenBars();
+    }
+
     console.log(`${SYSTEM_ID} | Ready`);
 });
+
+/** One-time world migration so actors and tokens created before bar2/displayBars defaults show Health + Poise bars. */
+async function migrateExistingTokenBars(): Promise<void> {
+    const NONE = CONST.TOKEN_DISPLAY_MODES.NONE;
+    const ALWAYS = CONST.TOKEN_DISPLAY_MODES.ALWAYS;
+
+    for (const actor of game.actors ?? []) {
+        const pt = actor.prototypeToken as unknown as {
+            displayBars: number;
+            bar1?: { attribute?: string | null };
+            bar2?: { attribute?: string | null };
+        };
+        const patch: Record<string, unknown> = {};
+        if (pt.displayBars === NONE) patch["prototypeToken.displayBars"] = ALWAYS;
+        if (!pt.bar1?.attribute) patch["prototypeToken.bar1.attribute"] = "health";
+        if (!pt.bar2?.attribute) patch["prototypeToken.bar2.attribute"] = "poise";
+        if (Object.keys(patch).length) await actor.update(patch as never);
+    }
+
+    for (const scene of game.scenes ?? []) {
+        const updates: Record<string, unknown>[] = [];
+        for (const tok of scene.tokens) {
+            const t = tok as unknown as {
+                id: string;
+                displayBars: number;
+                bar1?: { attribute?: string | null };
+                bar2?: { attribute?: string | null };
+            };
+            const patch: Record<string, unknown> = { _id: t.id };
+            if (t.displayBars === NONE) patch.displayBars = ALWAYS;
+            if (!t.bar1?.attribute) patch["bar1.attribute"] = "health";
+            if (!t.bar2?.attribute) patch["bar2.attribute"] = "poise";
+            if (Object.keys(patch).length > 1) updates.push(patch);
+        }
+        if (updates.length) await scene.updateEmbeddedDocuments("Token", updates as never);
+    }
+
+    await game.settings?.set(SYSTEM_ID as never, "tokenBarsMigrated" as never, true as never);
+}

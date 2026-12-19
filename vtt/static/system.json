@@ -104,5 +104,6 @@
     "units": "ft"
   },
   "primaryTokenAttribute": "health",
+  "secondaryTokenAttribute": "poise",
   "socket": true
 }

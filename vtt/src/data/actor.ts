@@ -169,6 +169,8 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
         this.tokens.accuracy = clamped.accuracy;
         this.tokens.armor = clamped.armor;
         this.totalTokens = clamped.accuracy + clamped.armor;
+        // Fixed 0..100 ceiling exposed as `max` so Foundry renders `poise` as a token resource bar (bar2).
+        (this.poise as { value: number; max: number; preCombat: number | null }).max = MAX_POISE;
     }
 
     override prepareDerivedData(): void {
@@ -230,7 +232,7 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
     getRollData(): Record<string, unknown> {
         return {
             health: this.health,
-            poise: this.poise.value,
+            poise: this.poise,
             ac: this.ac,
             damageReduction: this.damageReduction,
             combatStartPoiseMod: this.combatStartPoiseMod,

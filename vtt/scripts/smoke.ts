@@ -129,6 +129,7 @@ try {
         assert.equal(sys.tokens.accuracy, 2, "accuracy preserved");
         assert.equal(sys.tokens.armor, 1, "armor clamped so total <= 3");
         assert.equal(sys.totalTokens, 3);
+        assert.equal((sys.poise as any).max, 100, "poise exposes max=100 for Foundry bar2");
         assert.equal(sys.effectiveArmorTier, "light", "equipped Light Armor overrides default none");
         assert.equal(sys.ac, 7 + 2, "AC = 7 (light) + 0 (shield) + 2 (effect) = 9");
         assert.equal(sys.combatStartPoiseMod, -10, "Light Armor tier supplies -10 start Poise");
