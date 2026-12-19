@@ -301,7 +301,7 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
         healthDamageTaken = prevHealth;
         if (actualDelta !== 0) actorUndo.healthDelta = actualDelta;
         update["system.health.value"] = 0;
-        summaryLines.push(`<strong>Instant Kill!</strong> Health ${prevHealth} → <strong>0</strong>`);
+        summaryLines.push(`<strong>Instant Kill!</strong>`);
     } else if (effectiveDamage > 0) {
         const dr = !hit.bypassDR ? sys.damageReduction : 0;
         const taken = Math.max(0, effectiveDamage - dr);
@@ -311,8 +311,8 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
         if (actualDelta !== 0) actorUndo.healthDelta = actualDelta;
         update["system.health.value"] = nextHealth;
         const nl = hit.nonlethal ? " (nonlethal)" : "";
-        const drNote = dr > 0 ? ` (${effectiveDamage} − ${dr} DR)` : "";
-        summaryLines.push(`Took <strong>${taken}</strong> damage${nl}${drNote}: Health ${prevHealth} → <strong>${nextHealth}</strong>`);
+        const drAttr = dr > 0 ? ` data-tooltip="${effectiveDamage} − ${dr} DR"` : "";
+        summaryLines.push(`<span${drAttr}>Took <strong>${taken}</strong> damage${nl}</span>`);
     }
 
     // 3. Stillness (expiresOnDamage): remove effects that end upon taking Health damage
