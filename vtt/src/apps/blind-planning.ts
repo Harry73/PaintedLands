@@ -344,19 +344,18 @@ export async function openCombatantPlanDialog(
     const content = `
         <div class="pl-dialog pl-plan-dialog" data-combatant-id="${esc(combatant.id!)}">
             <p class="pl-dialog-hint">
-                Secretly choose <strong>${esc(combatant.name)}</strong>'s action for Round ${round} (Poise <strong>${poise}</strong>).
-                Other players will only see that you are Ready until the GM reveals the round.
+                Secretly choose <strong>${esc(combatant.name)}</strong>'s action for the round.
             </p>
             <div class="form-group">
-                <label>Move / Action</label>
+                <label>Action:</label>
                 <select name="presetAction">
                     <option value="">— Pick Move / Action —</option>
                     ${optionsHtml}
                 </select>
             </div>
             <div class="form-group">
-                <label>Target / Notes (or Custom Action)</label>
-                <input type="text" name="customAction" value="${esc(customText)}" placeholder="e.g. Bandit 2, or type a custom action..." />
+                <label>Notes (or Custom Action):</label>
+                <input type="text" name="customAction" value="${esc(customText)}" placeholder="e.g. target, or custom action..." />
             </div>
         </div>
     `;
