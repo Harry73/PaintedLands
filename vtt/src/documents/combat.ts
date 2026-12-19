@@ -571,9 +571,7 @@ export function registerCombatHooks(): void {
                         ? `Ready: ${ownText} (click to edit or clear)`
                         : "Ready (click to edit or clear)"
                     : `Plan ${combatant.name}'s secret action for Round ${round}`;
-                planBtn.innerHTML = isReady
-                    ? `<i class="fa-solid fa-check"></i> Ready`
-                    : `<i class="fa-solid fa-eye-slash"></i> Plan`;
+                planBtn.innerHTML = isReady ? `<i class="fa-solid fa-check"></i> Ready` : `Plan`;
                 const stop = (ev: Event) => ev.stopPropagation();
                 planBtn.addEventListener("pointerdown", stop);
                 planBtn.addEventListener("dblclick", stop);
