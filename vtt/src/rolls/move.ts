@@ -62,7 +62,10 @@ export interface MoveCardState {
     critRules: CritRule[];
     /** Extra damage dice from buffs like Shortblades Sharpen/Stiletto applied when rolling damage on a Critical Strike. */
     critBonusDamageDice?: number;
-    critHealResult?: number;
+    /** Unconditional self-heal roll for non-attack moves like Second Wind (Heal for 1d6 health). */
+    selfHealFormula?: string;
+    selfHealTotal?: number;
+    selfHealDice?: DieDisplay[];
     d6RollSpec?: D6RollRule | null;
     poiseDamage: number;
     bleedFormula: string;
@@ -85,6 +88,8 @@ export interface MoveCardState {
 
 /** Plain JSON state stored in `flags["painted-lands"].damageCard` (the Step 2 Damage card). */
 export interface DamageCardState {
+    /** ChatMessage ID of the Step 1 Attack Card so Apply can re-verify live HIT/MISS after any +1 Acc / +1 Arm spends. */
+    attackMessageId?: string;
     actorUuid: string;
     actorName: string;
     moveName: string;
@@ -96,6 +101,8 @@ export interface DamageCardState {
     damageFlatBonus: number;
     nonlethal: boolean;
     crit: CritRule | null;
+    critPoiseGained?: number;
+    critHealAmount?: number;
     bonusCritDamage: number;
     bonusCritDice: DieDisplay[];
     totalDamage: number;
@@ -245,7 +252,20 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
         <div class="pl-crit-banner">
             <i class="fa-solid fa-burst"></i>
             <strong>Critical Strike!</strong> ${esc(crit.text)}
-            ${state.critHealResult ? ` (Healed ${state.critHealResult})` : ""}
+        </div>`
+        : "";
+
+    const selfHealSection = state.selfHealFormula
+        ? `
+        <div class="pl-roll-box">
+            <div class="pl-roll-summary" data-card-action="toggleDice" title="Click to expand/collapse dice">
+                <span class="pl-roll-label">Healed</span>
+                <span class="pl-roll-total">+${state.selfHealTotal ?? 0}</span>
+                <span class="pl-roll-sub">${esc(state.selfHealFormula)}</span>
+            </div>
+            <div class="pl-dice-detail pl-collapsed">
+                ${renderDiceChips(state.selfHealDice ?? [])}
+            </div>
         </div>`
         : "";
 
@@ -340,6 +360,7 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
             </header>
             <div class="pl-card-body">
                 ${attackSection}
+                ${selfHealSection}
                 ${targetChecksSection}
                 ${critSection}
                 ${shortbladeHint}
@@ -408,6 +429,8 @@ export function renderDamageCardHtml(state: DamageCardState): string {
             : "";
 
     const tags: string[] = [];
+    if (state.critPoiseGained) tags.push(`<span class="pl-tag pl-tag-buff">Crit: +${state.critPoiseGained} Poise</span>`);
+    if (state.critHealAmount) tags.push(`<span class="pl-tag pl-tag-buff">Crit: Healed ${state.critHealAmount}</span>`);
     if (state.poiseDamage > 0) tags.push(`<span class="pl-tag pl-tag-cond">Target −${state.poiseDamage} Poise</span>`);
     if (state.bleedFormula) tags.push(`<span class="pl-tag pl-tag-cond">Bleed ${esc(state.bleedFormula)}</span>`);
     if (state.stun) tags.push(`<span class="pl-tag pl-tag-cond">Stunned</span>`);
@@ -419,6 +442,8 @@ export function renderDamageCardHtml(state: DamageCardState): string {
             tags.push(`<span class="pl-tag pl-tag-cond">Target: ${esc(t.badge)}</span>`);
         }
     }
+
+    const hasSelfUndo = Boolean(state.critPoiseGained || state.critHealAmount || state.attackMessageId);
 
     return `
         <div class="pl-card pl-damage-card">
@@ -435,7 +460,7 @@ export function renderDamageCardHtml(state: DamageCardState): string {
                 ${tags.length ? `<div class="pl-tag-row">${tags.join("")}</div>` : ""}
             </div>
             <footer class="pl-card-footer">
-                <button type="button" class="pl-btn pl-btn-primary" data-card-action="applyDamage" data-mult="1" title="Apply damage and on-hit effects to targeted tokens">
+                <button type="button" class="pl-btn pl-btn-primary" data-card-action="applyDamage" data-mult="1" title="Apply damage and on-hit effects to targeted tokens (Shift-click to bypass AC check)">
                     <i class="fa-solid fa-crosshairs"></i> Apply
                 </button>
                 ${
@@ -448,12 +473,19 @@ export function renderDamageCardHtml(state: DamageCardState): string {
                            </button>`
                         : ""
                 }
+                ${
+                    hasSelfUndo
+                        ? `<button type="button" class="pl-btn pl-btn-undo" data-card-action="undo" title="Undo damage roll">
+                               <i class="fa-solid fa-rotate-left"></i>
+                           </button>`
+                        : ""
+                }
             </footer>
         </div>
     `;
 }
 
-/** Step 2: Roll damage (and any on-hit d6) from an existing Move Attack card and post a Damage Card. */
+/** Step 2: Roll damage (plus any on-hit d6 and crit self-rewards) from an Attack card and post a Damage Card. */
 export async function rollMoveDamage(attackMessage: ChatMessage.Implementation): Promise<ChatMessage.Implementation | null> {
     const flags = (attackMessage.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
     const state = flags?.moveCard as MoveCardState | undefined;
@@ -487,6 +519,40 @@ export async function rollMoveDamage(attackMessage: ChatMessage.Implementation):
         bonusCritDice = extractDice(critRoll);
     }
 
+    // Apply crit self-rewards (Poise gain / self-heal) here on Step 2 (on hit) rather than on Step 1 before AC is checked.
+    let critPoiseGained = 0;
+    let critHealAmount = 0;
+    const actorUndoChanges: NonNullable<UndoRecord["actorChanges"]> = [];
+    if (actor && actor.isOwner && crit && (crit.poiseGain || crit.heal)) {
+        const sys = actor.system as unknown as CharacterModel;
+        const actorUpdate: Record<string, unknown> = {};
+        const delta: NonNullable<UndoRecord["actorChanges"]>[number] = { actorUuid: actor.uuid! };
+        if (crit.poiseGain) {
+            const nextPoise = clampPoise(sys.poise.value + crit.poiseGain);
+            const actual = nextPoise - sys.poise.value;
+            critPoiseGained = crit.poiseGain;
+            if (actual !== 0) {
+                actorUpdate["system.poise.value"] = nextPoise;
+                delta.poiseDelta = actual;
+            }
+        }
+        if (crit.heal) {
+            const healRoll = await new Roll(crit.heal).evaluate();
+            rolls.push(healRoll);
+            critHealAmount = healRoll.total ?? 0;
+            const nextHealth = Math.min(sys.health.max, sys.health.value + critHealAmount);
+            const actual = nextHealth - sys.health.value;
+            if (actual !== 0) {
+                actorUpdate["system.health.value"] = nextHealth;
+                delta.healthDelta = actual;
+            }
+        }
+        if (Object.keys(actorUpdate).length) {
+            await actor.update(actorUpdate as never);
+            actorUndoChanges.push(delta);
+        }
+    }
+
     let d6Result: number | undefined;
     let d6StunTriggered = false;
     let d6PoiseLoss = 0;
@@ -512,7 +578,13 @@ export async function rollMoveDamage(attackMessage: ChatMessage.Implementation):
         .filter((t) => t.hit)
         .map((t) => t.actorUuid);
 
+    // Mark parent Attack card as having rolled damage so accidental clicks don't reroll damage.
+    if (attackMessage.id && (game.user?.isGM || attackMessage.isAuthor)) {
+        await attackMessage.update({ [`flags.${SYSTEM_ID}.damageRolled`]: true } as never);
+    }
+
     const dmgState: DamageCardState = {
+        ...(attackMessage.id ? { attackMessageId: attackMessage.id } : {}),
         actorUuid: state.actorUuid,
         actorName: state.actorName,
         moveName: state.moveName,
@@ -524,6 +596,8 @@ export async function rollMoveDamage(attackMessage: ChatMessage.Implementation):
         damageFlatBonus: state.damageFlatBonus,
         nonlethal: state.nonlethal,
         crit,
+        ...(critPoiseGained ? { critPoiseGained } : {}),
+        ...(critHealAmount ? { critHealAmount } : {}),
         bonusCritDamage,
         bonusCritDice,
         totalDamage,
@@ -543,6 +617,11 @@ export async function rollMoveDamage(attackMessage: ChatMessage.Implementation):
         hitTargetUuids,
     };
 
+    const undo: UndoRecord = {
+        actorChanges: actorUndoChanges,
+        ...(attackMessage.id ? { restoreDamageRollMessageId: attackMessage.id } : {}),
+    };
+
     return (await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor: (actor ?? undefined) as never }),
         content: renderDamageCardHtml(dmgState),
@@ -550,6 +629,7 @@ export async function rollMoveDamage(attackMessage: ChatMessage.Implementation):
         flags: {
             [SYSTEM_ID]: {
                 damageCard: dmgState,
+                undo,
             },
         },
     } as never)) as ChatMessage.Implementation;
@@ -758,20 +838,21 @@ export async function executeMove(
         }
     }
 
-    // 2. Check natural-roll crit (and roll self-heal crit if any)
-    const crit = auto.isAttack ? matchCritRule(effectiveCritRules, naturalRoll, 0, false) : null;
-    let critHealResult: number | undefined;
-    if (crit?.heal) {
-        const healRoll = await new Roll(crit.heal).evaluate();
+    // 2. Roll unconditional self-heal for non-attack moves (e.g. Second Wind: Heal for 1d6 health)
+    let selfHealTotal: number | undefined;
+    let selfHealDice: DieDisplay[] | undefined;
+    if (auto.selfHealFormula) {
+        const healRoll = await new Roll(auto.selfHealFormula).evaluate();
         rolls.push(healRoll);
-        critHealResult = healRoll.total ?? 0;
+        selfHealTotal = healRoll.total ?? 0;
+        selfHealDice = extractDice(healRoll);
     }
 
     // Pre-compute adjusted damage formula (preserving active +1D/-1D buffs after consumption!)
     const adjustedFormula = adjustDamageDice(auto.damageFormula, actorSys.damageDiceBonus);
 
-    // 3. Apply Poise cost/gain, crit poise/heal, and Token gains to the actor
-    const poiseDelta = move.poiseCost + (crit?.poiseGain ?? 0);
+    // 3. Apply Poise cost/gain, self-heal, and Token gains to the actor (crit self-rewards apply in Step 2 on hit)
+    const poiseDelta = move.poiseCost;
     const addAcc = auto.gainAccuracyTokens + (input.tokenChoiceKind === "accuracy" ? auto.tokenChoice : 0);
     const addArm = auto.gainArmorTokens + (input.tokenChoiceKind === "armor" ? auto.tokenChoice : 0);
 
@@ -786,8 +867,8 @@ export async function executeMove(
             update["system.poise.value"] = nextPoise;
         }
     }
-    if (critHealResult && critHealResult > 0) {
-        const nextHealth = Math.min(actorSys.health.max, actorSys.health.value + critHealResult);
+    if (selfHealTotal && selfHealTotal > 0) {
+        const nextHealth = Math.min(actorSys.health.max, actorSys.health.value + selfHealTotal);
         const actualHeal = nextHealth - actorSys.health.value;
         if (actualHeal !== 0) {
             undoChange.healthDelta = actualHeal;
@@ -866,7 +947,7 @@ export async function executeMove(
         nonlethal: auto.nonlethal,
         critRules: effectiveCritRules,
         ...(critBonusDamageDice ? { critBonusDamageDice } : {}),
-        critHealResult,
+        ...(auto.selfHealFormula ? { selfHealFormula: auto.selfHealFormula, selfHealTotal, selfHealDice } : {}),
         ...(auto.d6Roll ? { d6RollSpec: auto.d6Roll } : {}),
         poiseDamage: auto.poiseDamage,
         bleedFormula: effectiveBleedFormula,

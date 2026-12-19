@@ -27,6 +27,8 @@ import type { SpellCardFlags } from "../rolls/spell.ts";
 import {
     requestHit,
     requestRecovery,
+    requestRerollSkill,
+    requestSpellBuff,
     requestSpendCardAccuracyToken,
     requestSpendCardArmorToken,
     requestUndo,
@@ -111,40 +113,61 @@ export function spendAccuracyTokenOnCard(messageId: string): Promise<void> {
             accuracyTokensDelta: -1,
         };
 
-        // Shortblades crit-tier upgrade: apply ONLY the incremental difference from prevCrit -> nextCrit.
-        if (nextCrit && nextCrit !== prevCrit) {
-            const poiseDiff = (nextCrit.poiseGain ?? 0) - (prevCrit?.poiseGain ?? 0);
-            if (poiseDiff !== 0) {
-                const nextPoise = clampPoise(sys.poise.value + poiseDiff);
-                const actualDiff = nextPoise - sys.poise.value;
-                if (actualDiff !== 0) {
-                    actorUpdate["system.poise.value"] = nextPoise;
-                    undoDelta.poiseDelta = actualDiff;
-                }
-                nextState.poiseCost += poiseDiff;
-            }
-
-            if (nextCrit.heal && nextCrit.heal !== prevCrit?.heal) {
-                const healRoll = await new Roll(nextCrit.heal).evaluate();
-                const healVal = healRoll.total ?? 0;
-                const nextHealth = Math.min(sys.health.max, sys.health.value + healVal);
-                const actualHeal = nextHealth - sys.health.value;
-                nextState.critHealResult = (nextState.critHealResult ?? 0) + healVal;
-                if (actualHeal !== 0) {
-                    actorUpdate["system.health.value"] = nextHealth;
-                    undoDelta.healthDelta = actualHeal;
-                }
-            }
-        }
-
         await attacker.update(actorUpdate as never);
 
         const mergedUndo = mergeUndo(getUndo(message), { actorChanges: [undoDelta] });
-        await message.update({
+        const msgUpdate: Record<string, unknown> = {
             content: renderMoveCardHtml(nextState),
             [`flags.${SYSTEM_ID}.moveCard`]: nextState,
             [`flags.${SYSTEM_ID}.undo`]: mergedUndo,
-        } as never);
+        };
+        // If Shortblades +1 Acc changed the crit tier after an earlier damage roll, unlock Roll Damage for the upgraded crit.
+        if (nextCrit !== prevCrit) {
+            msgUpdate[`flags.${SYSTEM_ID}.damageRolled`] = false;
+        }
+        await message.update(msgUpdate as never);
+    });
+}
+
+/** Serialized Vagabond skill reroll (runs directly for author/GM or on active GM when a player rerolls a GM-authored card). */
+export function rerollSkillOnCard(messageId: string, requesterId?: string): Promise<void> {
+    return enqueueCardOp(messageId, async () => {
+        const liveMsg = game.messages?.get(messageId) as ChatMessage.Implementation | undefined;
+        if (!liveMsg || isUndone(liveMsg)) return;
+        const liveFlags = (liveMsg.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+        if (liveFlags?.rerolled) {
+            ui.notifications?.info("This roll has already been rerolled; use the latest card to reroll again.");
+            return;
+        }
+        const sc = liveFlags?.skillCard as SkillCardFlags | undefined;
+        if (!sc) return;
+        const actor = (await fromUuid(sc.actorUuid)) as Actor.Implementation | null;
+        if (!actor) return;
+        const requester = requesterId ? game.users?.get(requesterId) : game.user;
+        const permitted = Boolean(
+            requester?.isGM ||
+                (requester && actor.testUserPermission(requester as never, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER)),
+        );
+        if (!permitted) return;
+
+        const cost = rerollPoiseCost(sc.rerollCount);
+        const sys = actor.system as unknown as CharacterModel;
+        if (sys.poise.value < cost) {
+            ui.notifications?.warn(`${actor.name} needs ${cost} Poise to reroll (currently has ${sys.poise.value}).`);
+            return;
+        }
+        // Mark the parent card superseded before posting the child so earlier cards can't dodge escalating Poise costs.
+        await liveMsg.update({ [`flags.${SYSTEM_ID}.rerolled`]: true } as never);
+        await actor.update({ "system.poise.value": clampPoise(sys.poise.value - cost) } as never);
+        const child = await rollVagabondSkill(
+            actor,
+            sc.skillKey,
+            { mode: sc.mode, dieMod: sc.dieMod, rerollCount: sc.rerollCount + 1 },
+            { poiseSpent: cost, parentMessageId: liveMsg.id! },
+        );
+        if (requesterId && requesterId !== game.user?.id && child?.id) {
+            await child.update({ [`flags.${SYSTEM_ID}.requesterId`]: requesterId } as never);
+        }
     });
 }
 
@@ -211,38 +234,26 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
 
     if (action === "rerollSkill") {
         if (!message.id) return;
-        await enqueueCardOp(message.id, async () => {
-            const liveMsg = game.messages?.get(message.id!) as ChatMessage.Implementation | undefined;
-            if (!liveMsg || isUndone(liveMsg)) return;
-            const liveFlags = (liveMsg.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
-            if (liveFlags?.rerolled) {
-                ui.notifications?.info("This roll has already been rerolled; use the latest card to reroll again.");
-                return;
-            }
-            const sc = liveFlags?.skillCard as SkillCardFlags | undefined;
-            if (!sc) return;
-            const actor = (await fromUuid(sc.actorUuid)) as Actor.Implementation | null;
-            if (!actor) return;
-            if (!actor.isOwner) {
-                ui.notifications?.warn(`Only ${actor.name}'s owner or the GM can reroll.`);
-                return;
-            }
-            const cost = rerollPoiseCost(sc.rerollCount);
-            const sys = actor.system as unknown as CharacterModel;
-            if (sys.poise.value < cost) {
-                ui.notifications?.warn(`${actor.name} needs ${cost} Poise to reroll (currently has ${sys.poise.value}).`);
-                return;
-            }
-            // Mark the parent card superseded before posting the child so earlier cards can't dodge escalating Poise costs.
-            await liveMsg.update({ [`flags.${SYSTEM_ID}.rerolled`]: true } as never);
-            await actor.update({ "system.poise.value": clampPoise(sys.poise.value - cost) } as never);
-            await rollVagabondSkill(
-                actor,
-                sc.skillKey,
-                { mode: sc.mode, dieMod: sc.dieMod, rerollCount: sc.rerollCount + 1 },
-                { poiseSpent: cost, parentMessageId: liveMsg.id! },
-            );
-        });
+        const sc = flags?.skillCard as SkillCardFlags | undefined;
+        if (!sc) return;
+        const actor = (await fromUuid(sc.actorUuid)) as Actor.Implementation | null;
+        if (!actor) return;
+        if (!actor.isOwner && !game.user?.isGM) {
+            ui.notifications?.warn(`Only ${actor.name}'s owner or the GM can reroll.`);
+            return;
+        }
+        const cost = rerollPoiseCost(sc.rerollCount);
+        const sys = actor.system as unknown as CharacterModel;
+        if (sys.poise.value < cost) {
+            ui.notifications?.warn(`${actor.name} needs ${cost} Poise to reroll (currently has ${sys.poise.value}).`);
+            return;
+        }
+        // If this user authored the message (or is GM), update directly; otherwise relay through GM to mark parent rerolled.
+        if (game.user?.isGM || message.isAuthor) {
+            await rerollSkillOnCard(message.id, game.user?.id ?? undefined);
+        } else {
+            await requestRerollSkill(message.id);
+        }
         return;
     }
 
@@ -270,6 +281,17 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
     }
 
     if (action === "rollDamage") {
+        const state = flags?.moveCard as MoveCardState | undefined;
+        if (!state) return;
+        const attacker = (await fromUuid(state.actorUuid)) as Actor.Implementation | null;
+        if (attacker && !attacker.isOwner && !game.user?.isGM) {
+            ui.notifications?.warn(`Only ${attacker.name}'s owner or the GM can roll damage.`);
+            return;
+        }
+        if (flags?.damageRolled && !(event.shiftKey && game.user?.isGM)) {
+            ui.notifications?.info("Damage has already been rolled for this attack.");
+            return;
+        }
         await rollMoveDamage(message);
         return;
     }
@@ -286,11 +308,21 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
             ui.notifications?.warn("Target or select at least one token to apply damage.");
             return;
         }
+        // Re-check live attack total & Armor Token spends from the parent Attack Card unless Shift-clicked!
+        const parentMsg = dmg.attackMessageId
+            ? (game.messages?.get(dmg.attackMessageId) as ChatMessage.Implementation | undefined)
+            : undefined;
+        const parentState = (
+            parentMsg?.flags as Record<string, Record<string, unknown>> | undefined
+        )?.[SYSTEM_ID]?.moveCard as MoveCardState | undefined;
+        const liveAttackTotal = parentState?.isAttack ? effectiveAttackTotal(parentState) : undefined;
+
         const mult = Number.parseFloat(button.dataset.mult ?? "1") || 1;
         const multTag = mult === 0.5 ? " (½)" : mult === 2 ? " (2×)" : "";
         const scaledDamage = Math.floor(dmg.totalDamage * mult);
         const scaledNonCrit = Math.floor(dmg.nonCritDamage * mult);
         for (const target of targets) {
+            const armorBonus = parentState?.armorTokenSpends.find(([u]) => u === target.uuid)?.[2] ?? 0;
             await requestHit(target, {
                 sourceName: `${dmg.moveName}${multTag}`,
                 damage: scaledDamage,
@@ -305,7 +337,9 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
                 nonCritDamage: scaledNonCrit,
                 nonCritPoiseDamage: dmg.nonCritPoiseDamage,
                 nonCritStun: dmg.nonCritStun,
-                bypassAC: true,
+                attackTotal: liveAttackTotal,
+                armorTokensBonus: armorBonus,
+                bypassAC: event.shiftKey || liveAttackTotal === undefined,
             });
         }
         return;
@@ -352,6 +386,7 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
         }
         for (const target of targets) {
             if (sc.damage) {
+                // TODO: Confirm rules call with Adam/Ian on whether Spiritbolt (magic damage) bypasses Heavy Armor hit DR & Guard.
                 await requestHit(target, {
                     sourceName: sc.spellName,
                     damage: sc.damage,
@@ -363,6 +398,12 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
                     sourceName: sc.spellName,
                     health: sc.healHealth ?? 0,
                     poise: sc.healPoise ?? 0,
+                });
+            }
+            if (sc.buff) {
+                await requestSpellBuff(target, {
+                    sourceName: sc.spellName,
+                    ...sc.buff,
                 });
             }
         }
@@ -387,6 +428,13 @@ export function registerChatListeners(): void {
             if (rerollBtn) {
                 rerollBtn.disabled = true;
                 rerollBtn.title = "Already rerolled — use the latest card to reroll again.";
+            }
+        }
+        if (flags?.damageRolled) {
+            const dmgBtn = html.querySelector<HTMLButtonElement>('[data-card-action="rollDamage"]');
+            if (dmgBtn && !game.user?.isGM) {
+                dmgBtn.disabled = true;
+                dmgBtn.title = "Damage already rolled for this attack.";
             }
         }
 

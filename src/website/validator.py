@@ -4,8 +4,8 @@ import sys
 
 from src.common import count_leading_characters
 
-CURRENT_PATH = os.path.dirname(os.path.realpath(sys.argv[0]))
-RULEBOOK_PATH = os.path.join(CURRENT_PATH, 'rulebook')
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+RULEBOOK_PATH = os.path.join(PROJECT_ROOT, 'rulebook')
 
 
 def check_for_duplicates(components, log):

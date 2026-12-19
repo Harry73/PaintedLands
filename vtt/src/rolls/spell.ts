@@ -5,6 +5,7 @@ import { MAGIC_SKILLS, SYSTEM_ID, type MagicSkillKey } from "../config.ts";
 import { esc, extractDice, renderDiceChips } from "../chat/html.ts";
 import type { UndoRecord } from "../chat/undo.ts";
 import type { SpellModel } from "../data/item.ts";
+import type { SpellBuffPayload } from "../effects/apply.ts";
 
 export interface SpellCardFlags {
     actorUuid: string;
@@ -12,6 +13,7 @@ export interface SpellCardFlags {
     damage?: number;
     healHealth?: number;
     healPoise?: number;
+    buff?: Omit<SpellBuffPayload, "sourceName" | "requesterId">;
 }
 
 /** Prompt the player to capture a spirit into a Spiritwresting spell. */
@@ -105,9 +107,10 @@ export async function castSpell(actor: Actor.Implementation, item: Item.Implemen
     let damage: number | undefined;
     let healHealth: number | undefined;
     let healPoise: number | undefined;
+    let buff: SpellCardFlags["buff"];
     const rollBoxes: string[] = [];
 
-    // Auto-roll dice found in the chosen Spiritwresting option (e.g. "Deal 3d10 damage...", "recovers 2d10 health and 2d10 poise")
+    // Auto-roll dice or parse timed buff options (e.g. Spiritbolt damage, Enrich the Soul +1D/+1 hit, +2 AC, or 2d10 recovery)
     if (chosenOption) {
         const dmgMatch = chosenOption.match(/(\d+d\d+)\s+damage/i);
         if (dmgMatch) {
@@ -157,6 +160,32 @@ export async function castSpell(actor: Actor.Implementation, item: Item.Implemen
                 </div>
             `);
         }
+
+        // Timed buff options: e.g. "A target ally gains +1D and +1 to hit for 3 rounds" or "gains +2 AC for 3 rounds"
+        const roundsMatch = chosenOption.match(/for\s+(\d+)\s+rounds?/i);
+        if (roundsMatch) {
+            const rounds = Number.parseInt(roundsMatch[1], 10);
+            const diceM = chosenOption.match(/([+-]\d+)D\b/i);
+            const hitM = chosenOption.match(/([+-]\d+)\s+to hit/i);
+            const acM = chosenOption.match(/([+-]\d+)\s+AC\b/i);
+            const damageDice = diceM ? Number.parseInt(diceM[1], 10) : 0;
+            const attackMod = hitM ? Number.parseInt(hitM[1], 10) : 0;
+            const acMod = acM ? Number.parseInt(acM[1], 10) : 0;
+            if (damageDice || attackMod || acMod) {
+                const badgeParts: string[] = [];
+                if (damageDice) badgeParts.push(`${damageDice > 0 ? "+" : "−"}${Math.abs(damageDice)}D`);
+                if (attackMod) badgeParts.push(`${attackMod > 0 ? "+" : "−"}${Math.abs(attackMod)}`);
+                if (acMod) badgeParts.push(`${acMod > 0 ? "+" : "−"}${Math.abs(acMod)} AC`);
+                buff = {
+                    ...(damageDice ? { damageDice } : {}),
+                    ...(attackMod ? { attackMod } : {}),
+                    ...(acMod ? { acMod } : {}),
+                    rounds,
+                    badge: badgeParts.join("/"),
+                    summary: chosenOption,
+                };
+            }
+        }
     }
 
     const undo: UndoRecord = {};
@@ -184,13 +213,14 @@ export async function castSpell(actor: Actor.Implementation, item: Item.Implemen
     if (spell.locationRequirements) metaLines.push(`<strong>Location:</strong> ${esc(spell.locationRequirements)}`);
     if (spell.spiritualRequirement) metaLines.push(`<strong>Spirit:</strong> ${esc(spell.spiritualRequirement)}`);
 
-    const canApply = Boolean(damage || healHealth || healPoise);
+    const canApply = Boolean(damage || healHealth || healPoise || buff);
     const spellCard: SpellCardFlags = {
         actorUuid: actor.uuid!,
         spellName: item.name ?? "Spell",
         damage,
         healHealth,
         healPoise,
+        ...(buff ? { buff } : {}),
     };
 
     const html = `

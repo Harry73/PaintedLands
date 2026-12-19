@@ -281,13 +281,13 @@ test("two-step attack -> damage flow, live AC hit/miss flipped by tokens, delta-
     }
 });
 
-test("Knife Juggling Shortblades crit-tier upgrade grants incremental Poise (not cumulative)", async () => {
+test("Knife Juggling Shortblades crit Poise applies on Step 2 Damage roll (not Step 1) and is undoable", async () => {
     const fx = await fixture();
     try {
         const kj = await addFromPack(fx.hero, "moves", "Knife Juggling");
         await fx.hero.adjustTokens(3, 0);
         const card = await fx.hero.useMove(kj, { skipDialog: true });
-        // Force naturalRoll = 9 cleanly so spending 3 Acc walks 9 -> 10 (+5) -> 11 (+10) -> 12 (+15)
+        // Force naturalRoll = 9, Poise = 50 -> spending 3 Acc pushes to 12 (+15 Poise crit) without granting Poise before Damage!
         const st = foundry.utils.deepClone(card.flags["painted-lands"].moveCard);
         st.naturalRoll = 9;
         st.accuracyTokensSpent = 0;
@@ -295,15 +295,61 @@ test("Knife Juggling Shortblades crit-tier upgrade grants incremental Poise (not
         await fx.hero.update({ "system.poise.value": 50 });
 
         await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="spendAccuracyToken"]`));
-        // 9 -> 10 (+5 => 55)
-        clickCard(card, "spendAccuracyToken");
-        await until(() => fx.hero.system.tokens.accuracy === 2 && fx.hero.system.poise.value === 55);
-        // 10 -> 11 (+5 diff => 60, NOT +10 => 65!)
-        clickCard(card, "spendAccuracyToken");
-        await until(() => fx.hero.system.tokens.accuracy === 1 && fx.hero.system.poise.value === 60);
-        // 11 -> 12 (+5 diff => 65, NOT +15 => 80!)
-        clickCard(card, "spendAccuracyToken");
-        await until(() => fx.hero.system.tokens.accuracy === 0 && fx.hero.system.poise.value === 65);
+        for (let i = 0; i < 3; i++) {
+            const expected = 2 - i;
+            clickCard(card, "spendAccuracyToken");
+            await until(() => fx.hero.system.tokens.accuracy === expected);
+        }
+        equal(fx.hero.system.poise.value, 50, "crit Poise does NOT fire on Step 1 before Damage is rolled");
+
+        // Click Damage -> grants +15 Poise (50 -> 65), NOT 5+10+15=30!
+        const beforeDmg = game.messages.size;
+        clickCard(card, "rollDamage");
+        const dmgCard = await until(() => (game.messages.size > beforeDmg ? [...game.messages].at(-1) : null));
+        await until(() => fx.hero.system.poise.value === 65);
+
+        // Undo Damage card -> refunds the +15 Poise back to 50!
+        await until(() => document.querySelector(`.chat-message[data-message-id="${dmgCard.id}"] [data-card-action="undo"]`));
+        clickCard(dmgCard, "undo");
+        await until(() => fx.hero.system.poise.value === 50);
+    } finally {
+        await fx.cleanup();
+    }
+});
+
+test("status effects Proxy works for toggleStatusEffect and Mark Defeated, and unlinked NPC tokens scale independently", async () => {
+    const fx = await fixture();
+    try {
+        // B1: CONFIG.statusEffects preserves the v14 Proxy & "dead"
+        await fx.hero.toggleStatusEffect("bleed", { active: true });
+        await until(() => fx.hero.statuses.has("bleed"));
+        await fx.hero.toggleStatusEffect("dead", { active: true });
+        await until(() => fx.hero.statuses.has("dead"));
+
+        // B2: Two unlinked Goblin tokens from one prototype actor both get combat-start & round Poise ramp!
+        const proto = fx.trackActor(
+            await Actor.create({
+                name: "Goblin",
+                type: "character",
+                system: { health: { value: 20, max: 20 }, poise: { value: 50 } },
+                items: [{ name: "Light Armor", type: "equipment", system: { slot: "armor", equipped: true, armorTier: "light" } }],
+            }),
+        );
+        const [t1, t2] = await fx.scene.createEmbeddedDocuments("Token", [
+            { name: "Goblin 1", actorId: proto.id, actorLink: false, x: 300, y: 400 },
+            { name: "Goblin 2", actorId: proto.id, actorLink: false, x: 400, y: 400 },
+        ]);
+        const combat = await fx.createCombat({ active: true });
+        await combat.createEmbeddedDocuments("Combatant", [
+            { tokenId: t1.id, actorId: proto.id, sceneId: fx.scene.id },
+            { tokenId: t2.id, actorId: proto.id, sceneId: fx.scene.id },
+        ]);
+        await combat.startCombat();
+        await until(() => t1.actor.system.poise.value === 40 && t2.actor.system.poise.value === 40);
+        await combat.finishRound();
+        await until(() => t1.actor.system.poise.value === 45 && t2.actor.system.poise.value === 45);
+        await combat.delete();
+        await until(() => t1.actor.system.poise.value === 50 && t2.actor.system.poise.value === 50);
     } finally {
         await fx.cleanup();
     }
@@ -468,7 +514,7 @@ test("heavy armor (equipped item): +2 AC (8), -15 start Poise, and -2 hit DR", a
         await until(() => document.querySelector(`.chat-message[data-message-id="${dmgCard.id}"] [data-card-action="applyDamage"]`));
         fx.heroToken.setTarget(true, { releaseOthers: true });
         const beforeMsg = game.messages.size;
-        clickCard(dmgCard, "applyDamage");
+        clickCard(dmgCard, "applyDamage", { shift: true });
         const applyMsg = await until(() => (game.messages.size > beforeMsg ? [...game.messages].at(-1) : null));
         const expectedTaken = Math.max(0, dmg - 2);
         equal(fx.hero.system.health.value, 40 - expectedTaken, `Heavy Armor reduced ${dmg} damage by 2 to ${expectedTaken}`);
@@ -589,7 +635,7 @@ test("Tier 1/2 automated statuses (Guard, Adamantium Armor, Stillness, Recklessn
         await until(() => document.querySelector(`.chat-message[data-message-id="${dmgCard.id}"] [data-card-action="applyDamage"]`));
         fx.heroToken.setTarget(true, { releaseOthers: true });
         const beforeApply = game.messages.size;
-        clickCard(dmgCard, "applyDamage");
+        clickCard(dmgCard, "applyDamage", { shift: true });
         const applyMsg = await until(() => (game.messages.size > beforeApply ? [...game.messages].at(-1) : null));
         equal(fx.hero.system.health.value, 37, "Adamantium Armor negated 2x crit (12 -> 6) and Guard halved 6 -> 3 (40 -> 37)");
         equal(fx.hero.effects.size, 1, "Adamantium Armor, Guard, and Stillness consumed; Genesis remains");
@@ -616,7 +662,7 @@ test("one-shot next-attack buffs (+1D) apply automatically, appear in EffectsPan
     const fx = await fixture();
     try {
         const fullDraw = await addFromPack(fx.hero, "moves", "Full Draw"); // Your next attack has +1D damage
-        const slash = await addFromPack(fx.hero, "moves", "Straight Slash"); // base 1d6
+        const slash = await addFromPack(fx.hero, "moves", "Straight Slash"); // base 2d6
 
         // 1. Execute Full Draw -> grants ActiveEffect (+1D) that shows up on actor & top-right EffectsPanel
         const buffCard = await fx.hero.useMove(fullDraw, { skipDialog: true });
@@ -624,9 +670,9 @@ test("one-shot next-attack buffs (+1D) apply automatically, appear in EffectsPan
         fx.heroToken.control({ releaseOthers: true });
         await until(() => document.querySelector('#painted-lands-effects-panel .pl-effect-icon'));
 
-        // 2. Execute Straight Slash -> automatically rolls 2d6 (1d6 + 1D) AND consumes Full Draw!
+        // 2. Execute Straight Slash -> automatically rolls 3d6 (2d6 + 1D) AND consumes Full Draw!
         const atkCard = await fx.hero.useMove(slash, { skipDialog: true });
-        equal(atkCard.flags["painted-lands"].moveCard.damageFormula, "2d6", "Full Draw boosted 1d6 -> 2d6");
+        equal(atkCard.flags["painted-lands"].moveCard.damageFormula, "3d6", "Full Draw boosted 2d6 -> 3d6");
         await until(() => fx.hero.effects.size === 0 && fx.hero.system.damageDiceBonus === 0);
 
         // 3. Undo the attack -> restores the consumed Full Draw (+1D) buff!

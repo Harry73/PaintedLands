@@ -76,7 +76,7 @@ async function cleanupCombatEndForActor(actor: Actor.Implementation): Promise<vo
 }
 
 export class PaintedLandsCombat extends Combat {
-    /** Set initiative to current Poise for the given combatants. */
+    /** Set initiative to current Poise without firing spurious mid-round turn events. */
     override async rollInitiative(ids: string | string[], _options?: unknown): Promise<this> {
         const list = Array.isArray(ids) ? ids : [ids];
         const updates: { _id: string; initiative: number }[] = [];
@@ -88,7 +88,20 @@ export class PaintedLandsCombat extends Combat {
             updates.push({ _id: id, initiative: sys.poise.value });
         }
         if (updates.length) {
-            await this.updateEmbeddedDocuments("Combatant", updates as never);
+            const currentId = this.turn !== null ? this.combatant?.id ?? null : null;
+            const updateOptions: Record<string, unknown> = { turnEvents: false };
+            if (currentId) {
+                // Keep turn pointing at the same active combatant if initiative re-sorts mid-round (e.g. late joiner).
+                const projected = this.combatants.contents
+                    .map((c) => ({
+                        id: c.id!,
+                        init: updates.find((u) => u._id === c.id)?.initiative ?? c.initiative ?? -Infinity,
+                    }))
+                    .sort((a, b) => b.init - a.init || (a.id > b.id ? 1 : -1));
+                const nextIdx = projected.findIndex((p) => p.id === currentId);
+                if (nextIdx >= 0) updateOptions.combatTurn = nextIdx;
+            }
+            await this.updateEmbeddedDocuments("Combatant", updates as never, updateOptions as never);
         }
         return this;
     }
@@ -124,8 +137,8 @@ export class PaintedLandsCombat extends Combat {
         const seen = new Set<string>();
         for (const combatant of this.combatants) {
             const actor = combatant.actor as Actor.Implementation | null;
-            if (!actor || !actor.id || seen.has(actor.id)) continue;
-            seen.add(actor.id);
+            if (!actor?.uuid || seen.has(actor.uuid)) continue;
+            seen.add(actor.uuid);
             await applyCombatStartToActor(actor);
         }
         await this.syncPoiseInitiatives();
@@ -149,8 +162,8 @@ export class PaintedLandsCombat extends Combat {
 
         for (const combatant of this.combatants) {
             const actor = combatant.actor as Actor.Implementation | null;
-            if (!actor || !actor.id || seen.has(actor.id)) continue;
-            seen.add(actor.id);
+            if (!actor?.uuid || seen.has(actor.uuid)) continue;
+            seen.add(actor.uuid);
             const sys = actor.system as unknown as CharacterModel;
 
             // Tick end-of-round DoT effects (e.g. Serrated Cleave 1d8) on living combatants before expiring round effects.
@@ -231,6 +244,7 @@ export class PaintedLandsCombat extends Combat {
         finishRoundInFlight.add(this.id);
         try {
             await this.applyRoundEndPoiseRamp(this.round);
+            await gmPurgeCombatPlans(this.id, this.round);
             await this.update({
                 round: this.round,
                 turn: null,
@@ -355,7 +369,10 @@ export class PaintedLandsCombat extends Combat {
             this.turn === 0 &&
             this.combatant
         ) {
-            await this._onStartTurn(this.combatant as never, { round: this.round, turn: 0, skipped: false } as never);
+            const ctx = { round: this.round, turn: 0, skipped: false };
+            await this._onStartTurn(this.combatant as never, ctx as never);
+            const registry = (ActiveEffect as unknown as { registry?: { refresh?: (e: string, c: unknown) => Promise<void> } }).registry;
+            if (registry?.refresh) await registry.refresh("turnStart", { ...ctx, combat: this });
         }
     }
 
@@ -378,21 +395,21 @@ export class PaintedLandsCombat extends Combat {
         })();
     }
 
-    /** Combatants removed before combat ends get cleaned up (unless another combatant in this encounter shares the actor). */
+    /** Combatants removed before combat ends get cleaned up (unless another combatant in this encounter shares the actor uuid). */
     protected override _onDeleteDescendantDocuments(
         ...args: Parameters<Combat["_onDeleteDescendantDocuments"]>
     ): void {
         super._onDeleteDescendantDocuments(...args);
         const [, collection, documents, , , userId] = args;
         if (collection !== "combatants" || !this.started || userId !== game.user?.id) return;
-        const remainingActors = new Set([...this.combatants].map((c) => c.actor?.id).filter(Boolean));
+        const remainingActors = new Set([...this.combatants].map((c) => c.actor?.uuid).filter(Boolean));
         const cleaned = new Set<string>();
         const removed = documents as unknown as Combatant.Implementation[];
         void (async () => {
             for (const c of removed) {
                 const actor = c.actor as Actor.Implementation | null;
-                if (!actor?.id || remainingActors.has(actor.id) || cleaned.has(actor.id)) continue;
-                cleaned.add(actor.id);
+                if (!actor?.uuid || remainingActors.has(actor.uuid) || cleaned.has(actor.uuid)) continue;
+                cleaned.add(actor.uuid);
                 await cleanupCombatEndForActor(actor);
             }
         })();
@@ -408,8 +425,8 @@ export class PaintedLandsCombat extends Combat {
             const seen = new Set<string>();
             for (const combatant of this.combatants) {
                 const actor = combatant.actor as Actor.Implementation | null;
-                if (!actor || !actor.id || seen.has(actor.id)) continue;
-                seen.add(actor.id);
+                if (!actor?.uuid || seen.has(actor.uuid)) continue;
+                seen.add(actor.uuid);
                 await cleanupCombatEndForActor(actor);
             }
             await gmPurgeCombatPlans(this.id!);

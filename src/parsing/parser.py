@@ -10,11 +10,11 @@ import zipfile
 from src.common import count_leading_characters, make_dir, paragraph, SECTION_HEADER
 
 
-CURRENT_PATH = os.getcwd()
-DATA_PATH = os.path.join(CURRENT_PATH, 'data')
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DATA_PATH = os.path.join(PROJECT_ROOT, 'data')
 DATA_DOCX = os.path.join(DATA_PATH, 'The Painted Lands_ Rulebook.docx')
 DATA_TXT = os.path.join(DATA_PATH, 'data.txt')
-RULEBOOK_PATH = os.path.join(CURRENT_PATH, 'rulebook')
+RULEBOOK_PATH = os.path.join(PROJECT_ROOT, 'rulebook')
 
 W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 NS = {'w': W_NS}
@@ -250,7 +250,8 @@ def _process_subsection(log, f, outline, section: list[DocItem], depth: int):
 
 def _find_item_index(items: list[DocItem], keys: list[str]) -> int:
     for i, item in enumerate(items):
-        if any(key in item.text for key in keys):
+        stripped = item.text.strip()
+        if any(stripped.startswith(key) for key in keys):
             return i
     raise ValueError(f'{keys} not found in given items, {[it.text for it in items]}')
 
@@ -267,7 +268,9 @@ def _convert_bulleted_items(items: list[DocItem]) -> list[str]:
         else:
             depth = count_leading_characters(item.text, '\t')
         indent = ' ' * (depth * 2)
-        text = item.text.strip().lstrip('-').strip()
+        text = item.text.strip()
+        if text.startswith('- '):
+            text = text[2:].strip()
         out.append(f'{indent}* {text}')
 
     return out

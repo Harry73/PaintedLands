@@ -1,14 +1,14 @@
 /**
- * Blind Round Planning — secret per-combatant action selection integrated directly into the Combat Tracker.
+ * Blind Round Planning — secret per-combatant action selection integrated directly into the Combat Tracker
+ * and Character Sheet Actions tab.
  *
  * Privacy model:
  * - Publicly, `combat.flags["painted-lands"].readyList` holds only `{ combatantId, name, poise }[]` so everyone
  *   sees who is Ready and at what Poise, without seeing anyone's chosen action.
- * - Secret actions are relayed to the active GM via socket and stored in a GM-only `user`-scoped setting
- *   (`secretPlans`), which Foundry never broadcasts to other clients. Each player also keeps their own local
- *   submission keyed by `${combatId}:${round}:${combatantId}` so stale plans from earlier rounds never bleed over.
- * - All GM mutations (record, clear, reveal, purge) run through one serialized queue so simultaneous lock-ins and
- *   reveals never race.
+ * - Secret actions are sent point-to-point to the active GM via Foundry v14's `User#query` (never broadcast to
+ *   other clients) and stored in GM-local `localStorage` keyed by world ID (never persisted in replicated world
+ *   `Setting` documents). Each player also keeps their own local submission keyed by `${combatId}:${round}:${combatantId}`.
+ * - All GM mutations (record, clear, reveal, purge) run through one serialized queue on the active GM only.
  */
 import { BASIC_ACTIONS, SYSTEM_ID, WEAPON_SKILLS } from "../config.ts";
 import { esc } from "../chat/html.ts";
@@ -18,7 +18,10 @@ import type { PaintedLandsCombat } from "../documents/combat.ts";
 import { checkMovePoiseEligibility, getGroupedActorMoves } from "../rules/moves.ts";
 import { requestPlanClear, requestPlanSubmit, type PlanClearPayload, type PlanSubmitPayload } from "../socket.ts";
 
-const SETTING_KEY = "secretPlans";
+function storageKey(): string {
+    const worldId = (game as unknown as { world?: { id?: string } }).world?.id ?? "default";
+    return `${SYSTEM_ID}:secretPlans:${worldId}`;
+}
 
 export interface ReadyEntry {
     combatantId: string;
@@ -49,25 +52,25 @@ function localKey(combatId: string, round: number, combatantId: string): string 
     return `${combatId}:${round}:${combatantId}`;
 }
 
-export function registerBlindPlanningSettings(): void {
-    game.settings?.register(SYSTEM_ID as never, SETTING_KEY as never, {
-        name: "Blind Planning Secret Store",
-        scope: "user",
-        config: false,
-        type: Array,
-        default: [],
-    } as never);
-}
-
 function readGmPlans(): StoredSecretPlan[] {
-    if (!game.user?.isGM) return [];
-    const raw = game.settings?.get(SYSTEM_ID as never, SETTING_KEY as never);
-    return Array.isArray(raw) ? (raw as StoredSecretPlan[]) : [];
+    if (!game.users?.activeGM?.isSelf) return [];
+    try {
+        const raw = globalThis.localStorage?.getItem(storageKey());
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? (parsed as StoredSecretPlan[]) : [];
+    } catch {
+        return [];
+    }
 }
 
-async function writeGmPlans(plans: StoredSecretPlan[]): Promise<void> {
-    if (!game.user?.isGM) return;
-    await game.settings?.set(SYSTEM_ID as never, SETTING_KEY as never, plans as never);
+function writeGmPlans(plans: StoredSecretPlan[]): void {
+    if (!game.users?.activeGM?.isSelf) return;
+    try {
+        globalThis.localStorage?.setItem(storageKey(), JSON.stringify(plans));
+    } catch (err) {
+        console.error(`${SYSTEM_ID} | failed to persist GM secret plans`, err);
+    }
 }
 
 export function readyListOf(combat: Combat): ReadyEntry[] {
@@ -115,6 +118,10 @@ export async function submitCombatantPlan(
     }
     const actor = combatant.actor as Actor.Implementation | null;
     if (!actor) return false;
+    if (!actor.isOwner && !game.user?.isGM) {
+        ui.notifications?.warn(`Only ${combatant.name}'s owner or the GM can plan their action.`);
+        return false;
+    }
     const cleanPreset = preset.trim();
     const cleanNotes = notes.trim();
     const actionText =
@@ -147,6 +154,11 @@ export async function clearCombatantPlan(
     combat: PaintedLandsCombat,
     combatant: Combatant.Implementation,
 ): Promise<void> {
+    const actor = combatant.actor as Actor.Implementation | null;
+    if (!actor || (!actor.isOwner && !game.user?.isGM)) {
+        ui.notifications?.warn(`Only ${combatant.name}'s owner or the GM can clear their plan.`);
+        return;
+    }
     const round = combat.round || 1;
     localSubmitted.delete(localKey(combat.id!, round, combatant.id!));
     await requestPlanClear({
@@ -170,17 +182,28 @@ export interface ActorCombatPlanContext {
 
 /** Look up an actor's active combatant and blind-planning state for rendering on the Character Sheet. */
 export function getActorCombatPlanContext(actor: Actor.Implementation): ActorCombatPlanContext | null {
-    const combat = (game.combat ?? game.combats?.contents[0] ?? null) as PaintedLandsCombat | null;
-    if (!combat || !combat.started) return null;
-    const combatant = [...combat.combatants].find((c) => c.actor?.id === actor.id) as
-        | Combatant.Implementation
-        | undefined;
-    if (!combatant?.id) return null;
+    const preferred = game.combat as PaintedLandsCombat | null;
+    const findIn = (c: PaintedLandsCombat | null | undefined) => {
+        if (!c || !c.started) return null;
+        const cb = [...c.combatants].find((entry) => entry.actor?.uuid === actor.uuid) as
+            | Combatant.Implementation
+            | undefined;
+        return cb?.id ? { combat: c, combatant: cb } : null;
+    };
 
+    const match =
+        findIn(preferred) ??
+        [...(game.combats?.contents ?? [])]
+            .map((c) => findIn(c as PaintedLandsCombat))
+            .find((m): m is NonNullable<typeof m> => Boolean(m)) ??
+        null;
+    if (!match) return null;
+
+    const { combat, combatant } = match;
     const round = combat.round || 1;
     const isReady = readyListOf(combat).some((r) => r.combatantId === combatant.id);
-    const own = isReady ? getOwnSubmittedPlanEntry(combat.id!, round, combatant.id) : null;
-    const revealed = revealedPlansOf(combat).find((r) => r.combatantId === combatant.id) ?? null;
+    const own = isReady ? getOwnSubmittedPlanEntry(combat.id!, round, combatant.id!) : null;
+    const revealed = revealedPlansOf(combat).find((r) => r.combatantId === combatant.id!) ?? null;
 
     return {
         combat,
@@ -203,28 +226,50 @@ function enqueueGmPlan<T>(fn: () => Promise<T>): Promise<T> {
     return next;
 }
 
-/** GM-side handler: store secret plan, update public ready list, and post a public Ready banner to chat. */
-export function gmRecordPlan(payload: PlanSubmitPayload): Promise<void> {
+function userOwnsCombatant(user: User.Implementation | undefined, combatant: Combatant.Implementation): boolean {
+    if (!user) return true; // local activeGM call
+    if (user.isGM) return true;
+    return Boolean(combatant.actor?.testUserPermission(user as never, CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER));
+}
+
+/** Active-GM handler: verify ownership, store secret plan locally, update public ready list, and post Ready banner. */
+export function gmRecordPlan(payload: PlanSubmitPayload, sender?: User.Implementation): Promise<void> {
     return enqueueGmPlan(async () => {
-        if (!game.user?.isGM) return;
+        if (!game.users?.activeGM?.isSelf) return;
         const combat = game.combats?.get(payload.combatId) as PaintedLandsCombat | undefined;
         if (!combat || combat.phase === "between") return;
+        const combatant = combat.combatants.get(payload.combatantId) as Combatant.Implementation | undefined;
+        if (!combatant || !userOwnsCombatant(sender, combatant)) return;
+
+        const actor = combatant.actor as Actor.Implementation | null;
+        const liveName = combatant.name ?? actor?.name ?? payload.name;
+        const livePoise = (actor?.system as unknown as CharacterModel | undefined)?.poise.value ?? payload.poise;
+        const round = combat.round || payload.round || 1;
 
         const plans = readGmPlans().filter(
-            (p) => !(p.combatId === payload.combatId && p.round === payload.round && p.combatantId === payload.combatantId),
+            (p) => !(p.combatId === payload.combatId && p.round === round && p.combatantId === payload.combatantId),
         );
-        plans.push({ ...payload });
-        await writeGmPlans(plans);
+        plans.push({
+            combatId: payload.combatId,
+            round,
+            combatantId: payload.combatantId,
+            actorUuid: actor?.uuid ?? payload.actorUuid,
+            name: liveName,
+            poise: livePoise,
+            actionText: payload.actionText,
+            ...(payload.preset ? { preset: payload.preset } : {}),
+        });
+        writeGmPlans(plans);
 
         const ready = readyListOf(combat).filter((r) => r.combatantId !== payload.combatantId);
-        ready.push({ combatantId: payload.combatantId, name: payload.name, poise: payload.poise });
+        ready.push({ combatantId: payload.combatantId, name: liveName, poise: livePoise });
         await combat.update({ [`flags.${SYSTEM_ID}.readyList`]: ready } as never);
 
         const html = `
             <div class="pl-card pl-ready-card">
                 <header class="pl-card-header">
-                    <span class="pl-card-title">${esc(payload.name)} is Ready</span>
-                    <span class="pl-badge">Poise ${payload.poise}</span>
+                    <span class="pl-card-title">${esc(liveName)} is Ready</span>
+                    <span class="pl-badge">Poise ${livePoise}</span>
                 </header>
             </div>
         `;
@@ -232,58 +277,74 @@ export function gmRecordPlan(payload: PlanSubmitPayload): Promise<void> {
     });
 }
 
-/** GM-side handler: remove a combatant's ready state for the current round. */
-export function gmClearPlan(payload: PlanClearPayload): Promise<void> {
+/** Active-GM handler: remove a combatant's ready state for the current round. */
+export function gmClearPlan(payload: PlanClearPayload, sender?: User.Implementation): Promise<void> {
     return enqueueGmPlan(async () => {
-        if (!game.user?.isGM) return;
-        const combat = game.combats?.get(payload.combatId);
+        if (!game.users?.activeGM?.isSelf) return;
+        const combat = game.combats?.get(payload.combatId) as PaintedLandsCombat | undefined;
         if (!combat) return;
+        const combatant = combat.combatants.get(payload.combatantId) as Combatant.Implementation | undefined;
+        if (combatant && !userOwnsCombatant(sender, combatant)) return;
 
+        const round = combat.round || payload.round || 1;
         const plans = readGmPlans().filter(
-            (p) => !(p.combatId === payload.combatId && p.round === payload.round && p.combatantId === payload.combatantId),
+            (p) => !(p.combatId === payload.combatId && p.round === round && p.combatantId === payload.combatantId),
         );
-        await writeGmPlans(plans);
+        writeGmPlans(plans);
 
         const ready = readyListOf(combat).filter((r) => r.combatantId !== payload.combatantId);
         await combat.update({ [`flags.${SYSTEM_ID}.readyList`]: ready } as never);
     });
 }
 
-/** GM-side cleanup when a combat is deleted. */
-export function gmPurgeCombatPlans(combatId: string): Promise<void> {
+/** Active-GM cleanup when a combat ends or a round finishes. */
+export function gmPurgeCombatPlans(combatId: string, round?: number): Promise<void> {
     return enqueueGmPlan(async () => {
-        if (!game.user?.isGM) return;
-        const remaining = readGmPlans().filter((p) => p.combatId !== combatId);
-        await writeGmPlans(remaining);
+        if (!game.users?.activeGM?.isSelf) return;
+        const remaining = readGmPlans().filter((p) =>
+            round !== undefined ? !(p.combatId === combatId && p.round === round) : p.combatId !== combatId,
+        );
+        writeGmPlans(remaining);
     });
 }
 
 /**
- * GM-side reveal: sort all queued actions by Poise descending, sync initiatives if in Planning Phase,
+ * Active-GM reveal: sort all queued actions by live Poise descending, sync initiatives if in Planning Phase,
  * post the round action table, clear the queue, and start the round's turn order (turn 0).
  */
 export function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.Implementation | null> {
     return enqueueGmPlan(async () => {
-        if (!game.user?.isGM) return null;
+        if (!game.users?.activeGM?.isSelf) {
+            ui.notifications?.warn("Only the active GM can reveal queued plans.");
+            return null;
+        }
         if (combat.phase === "between") {
             ui.notifications?.warn(`Round ${combat.round} has ended. Open Round ${combat.round + 1} for planning first.`);
             return null;
         }
         const round = combat.round || 1;
         const allPlans = readGmPlans();
-        const roundPlans = allPlans
-            .filter((p) => p.combatId === combat.id && p.round === round)
-            .sort((a, b) => b.poise - a.poise);
+        const rawRoundPlans = allPlans.filter((p) => p.combatId === combat.id && p.round === round);
 
-        if (!roundPlans.length) {
+        if (!rawRoundPlans.length) {
             ui.notifications?.warn("No actions have been queued for this round yet.");
             return null;
         }
 
-        // If combat hasn't started yet, start it first (snapshots pre-combat Poise, applies armor/shield start rules, enters Round 1 Planning).
+        // If combat hasn't started yet, start it first (snapshots pre-combat Poise, applies armor/shield start rules).
         if (!combat.started) {
             await combat.startCombat();
         }
+
+        // Re-read each combatant's live Poise so the reveal table always agrees with the Combat Tracker's turn order.
+        const roundPlans = rawRoundPlans
+            .map((p) => {
+                const c = combat.combatants.get(p.combatantId);
+                const livePoise = (c?.actor?.system as unknown as CharacterModel | undefined)?.poise.value ?? p.poise;
+                const liveName = c?.name ?? p.name;
+                return { ...p, name: liveName, poise: livePoise };
+            })
+            .sort((a, b) => b.poise - a.poise);
 
         // Only re-sort turn order while still in Planning Phase (`turn === null`) so mid-round reveals don't reshuffle active turns.
         const inPlanning = combat.turn === null;
@@ -324,7 +385,7 @@ export function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.I
         `;
 
         const remaining = allPlans.filter((p) => !(p.combatId === combat.id && p.round === round));
-        await writeGmPlans(remaining);
+        writeGmPlans(remaining);
         const existingRevealed = inPlanning ? [] : revealedPlansOf(combat);
         const mergedRevealed = [
             ...existingRevealed.filter((r) => !roundPlans.some((p) => p.combatantId === r.combatantId)),

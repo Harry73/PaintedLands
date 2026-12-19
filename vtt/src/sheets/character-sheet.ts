@@ -203,8 +203,8 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
     }
 
     protected override async _onDragStart(event: DragEvent): Promise<void> {
-        await super._onDragStart(event);
         const el = event.currentTarget as HTMLElement | null;
+        await super._onDragStart(event);
         const itemId = el?.dataset.itemId ?? null;
         const item = itemId ? this.plActor.items.get(itemId) : null;
         this.#draggingItemId = item?.id ?? null;
@@ -295,7 +295,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
         }));
 
         const planCtx = getActorCombatPlanContext(actor as unknown as Actor.Implementation);
-        const inPlanning = Boolean(planCtx && planCtx.phase === "planning");
+        const inPlanning = Boolean(this.isEditable && planCtx && planCtx.phase === "planning");
         const inTurns = Boolean(planCtx && planCtx.phase === "turns");
         const draft = this.#syncDraftForContext(planCtx);
         const hasPendingSwap = Boolean(inPlanning && planCtx?.isReady && draft.dirty && (draft.preset || draft.notes));

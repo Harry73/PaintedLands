@@ -77,6 +77,7 @@ export interface MoveAutomation {
     tokenChoice: number;
     poiseDamage: number;
     bleedFormula: string;
+    selfHealFormula: string;
     nextAttackEffects: NextAttackEffectSpec[];
     statusEffects: MoveStatusSpec[];
     d6Roll: D6RollRule | null;
@@ -535,6 +536,7 @@ export function parseMoveEffects(rawEffects: readonly string[]): MoveAutomation 
         tokenChoice: 0,
         poiseDamage: 0,
         bleedFormula: "",
+        selfHealFormula: "",
         nextAttackEffects: [],
         statusEffects: [],
         d6Roll: null,
@@ -650,6 +652,14 @@ export function parseMoveEffects(rawEffects: readonly string[]): MoveAutomation 
         const bleed = line.match(/^Inflict Bleed\s+(\d+d\d+)$/i);
         if (bleed) {
             out.bleedFormula = bleed[1];
+            inD6Block = false;
+            continue;
+        }
+
+        // Unconditional self-heal: "Heal for 1d6 health" (Second Wind)
+        const selfHeal = line.match(/^Heal for\s+(\d+d\d+)\s+health$/i);
+        if (selfHeal) {
+            out.selfHealFormula = selfHeal[1];
             inD6Block = false;
             continue;
         }

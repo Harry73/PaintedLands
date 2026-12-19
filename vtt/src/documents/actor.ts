@@ -145,8 +145,10 @@ export class PaintedLandsActor extends Actor {
         const sys = this.plSystem;
         const prevPoise = sys.poise.value;
         const update: Record<string, unknown> = { "system.poise.value": REST_POISE };
-        // Only clear preCombat if not currently inside an active combat encounter.
-        const inActiveCombat = Boolean(game.combats?.some((c) => c.started && c.combatants.some((cb) => cb.actor?.id === this.id)));
+        // Only clear preCombat if not currently inside an active combat encounter (match by uuid for unlinked tokens).
+        const inActiveCombat = Boolean(
+            game.combats?.some((c) => c.started && c.combatants.some((cb) => cb.actor?.uuid === this.uuid)),
+        );
         if (!inActiveCombat) update["system.poise.preCombat"] = null;
         await this.update(update as never);
 

@@ -6,11 +6,11 @@ import sys
 from src.common import SECTION_HEADER, paragraph, count_leading_characters, make_dir
 
 
-CURRENT_PATH = os.path.dirname(os.path.realpath(sys.argv[0]))
-HTML_PATH = os.path.join(CURRENT_PATH, 'html')
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HTML_PATH = os.path.join(PROJECT_ROOT, 'html')
 HTML_TEMPLATES = os.path.join(HTML_PATH, 'templates')
 HTML_GENERATED = os.path.join(HTML_PATH, 'generated')
-RULEBOOK_PATH = os.path.join(CURRENT_PATH, 'rulebook')
+RULEBOOK_PATH = os.path.join(PROJECT_ROOT, 'rulebook')
 
 SECTION_HTML = '<article>\n{content}\n</article>\n<br>\n'
 LINK_HTML = '<a href="#{name}">{name}</a>\n'

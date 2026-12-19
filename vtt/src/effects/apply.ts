@@ -55,13 +55,78 @@ export function buildMoveStatusEffectData(
     };
 }
 
-/** Snapshot ActiveEffects for Undo restoration (stripping _id so re-creation never collides). */
+/** Snapshot ActiveEffects for Undo restoration (preserving _id so `keepId: true` keeps earlier Undo links valid). */
 export function snapshotEffectsForUndo(effects: ActiveEffect.Implementation[]): Record<string, unknown>[] {
-    return effects.map((eff) => {
-        const raw = eff.toObject() as unknown as Record<string, unknown>;
-        delete raw._id;
-        return raw;
-    });
+    return effects.map((eff) => eff.toObject() as unknown as Record<string, unknown>);
+}
+
+export interface SpellBuffPayload {
+    sourceName: string;
+    acMod?: number;
+    attackMod?: number;
+    damageDice?: number;
+    rounds: number;
+    badge: string;
+    summary: string;
+    requesterId?: string;
+}
+
+/** Apply a timed spell buff (e.g. Enrich the Soul +1D/+1 to hit or +2 AC for 3 rounds) and post an undoable card. */
+export async function applySpellBuffToActor(actor: Actor.Implementation, payload: SpellBuffPayload): Promise<void> {
+    const changes: { key: string; type: string; value: string }[] = [];
+    if (payload.acMod) changes.push({ key: "system.bonuses.ac", type: "add", value: String(payload.acMod) });
+    if (payload.attackMod) changes.push({ key: "system.bonuses.attack", type: "add", value: String(payload.attackMod) });
+    if (payload.damageDice) changes.push({ key: "system.bonuses.damageDice", type: "add", value: String(payload.damageDice) });
+
+    const currentRound = game.combat?.round ?? 0;
+    const expiresAtEndOfRound = currentRound > 0 ? currentRound + Math.max(1, payload.rounds) - 1 : null;
+
+    const created = (await actor.createEmbeddedDocuments("ActiveEffect", [
+        {
+            name: `${payload.sourceName} (${payload.badge})`,
+            img: payload.acMod ? "icons/svg/shield.svg" : "icons/svg/upgrade.svg",
+            system: {
+                category: "buff",
+                reminderOnly: false,
+                endsWithCombat: true,
+                expiresAtEndOfRound,
+                badge: payload.badge,
+                summary: payload.summary,
+                changes,
+            },
+        },
+    ] as never)) as ActiveEffect.Implementation[];
+
+    const createdIds = created.map((e) => e.id!).filter(Boolean);
+    const undo: UndoRecord = {
+        createdEffects: createdIds.length ? [{ actorUuid: actor.uuid!, effectIds: createdIds }] : [],
+    };
+
+    const html = `
+        <div class="pl-card pl-apply-card">
+            <header class="pl-card-header">
+                <span class="pl-card-title">${esc(actor.name)}</span>
+                <span class="pl-badge pl-badge-gain">${esc(payload.sourceName)}</span>
+            </header>
+            <div class="pl-card-body pl-apply-body">
+                <div class="pl-apply-lines"><div>Gained <strong>${esc(payload.badge)}</strong> (${payload.rounds} rounds)</div></div>
+                <button type="button" class="pl-btn pl-btn-undo" data-action="undo" title="Undo">
+                    <i class="fa-solid fa-rotate-left"></i>
+                </button>
+            </div>
+        </div>
+    `;
+
+    await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor: actor as never }),
+        content: html,
+        flags: {
+            [SYSTEM_ID]: {
+                undo,
+                ...(payload.requesterId ? { requesterId: payload.requesterId } : {}),
+            },
+        },
+    } as never);
 }
 
 /** Build ActiveEffect creation data for a one-shot next-attack buff or debuff (consumed on the bearer's next attack). */
@@ -363,16 +428,18 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
         summaryLines.push(`Inflicted <strong>Bleed ${esc(hit.bleedFormula)}</strong>`);
     }
 
+    const currentRound = game.combat?.round ?? 0;
+
     if (effectiveStun) {
         effectsToCreate.push({
             name: "Stunned",
             img: "icons/svg/daze.svg",
             statuses: ["stunned"],
-            duration: { value: 1, units: "rounds" },
             system: {
                 category: "condition",
                 bleedFormula: "",
                 endsWithCombat: true,
+                expiresAtEndOfRound: currentRound > 0 ? currentRound + 1 : null,
                 summary: "Stunned.",
             },
         });
@@ -384,7 +451,6 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
         summaryLines.push(`Inflicted <strong>${esc(hit.sourceName)} (${esc(spec.badge)})</strong> on next attack`);
     }
 
-    const currentRound = game.combat?.round ?? 0;
     for (const spec of hit.statusEffects ?? []) {
         effectsToCreate.push(buildMoveStatusEffectData(hit.sourceName, spec, currentRound));
         const label = !spec.reminderOnly && spec.badge ? `${hit.sourceName} (${spec.badge})` : hit.sourceName;

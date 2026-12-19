@@ -407,6 +407,9 @@ try {
         assert.ok(quickSliceHtml.includes("<ul><li>Damage: 1d4</li>"), "Quick Slice renders nested <ul> for Damage");
         assert.ok(quickSliceHtml.includes("Critical Strike:<ul><li>On Attack Roll"), "Quick Slice nests On Attack Roll under Critical Strike");
 
+        // Second Wind parses unconditional self-heal
+        assert.equal(byName.get("longblades/Second Wind").automation.selfHealFormula, "1d6");
+
         // SpellModel sanity check
         const sp = makeItem(actor, "Spiritbolt", "spell", SpellModel, {
             school: "spiritwresting",

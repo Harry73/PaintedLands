@@ -3,7 +3,11 @@
  */
 import * as config from "./config.ts";
 import { STATUSES, SYSTEM_ID } from "./config.ts";
-import { openCombatantPlanDialog, registerBlindPlanningSettings } from "./apps/blind-planning.ts";
+import {
+    gmClearPlan,
+    gmRecordPlan,
+    openCombatantPlanDialog,
+} from "./apps/blind-planning.ts";
 import { EffectsPanel } from "./apps/effects-panel.ts";
 import { registerChatListeners } from "./chat/card.ts";
 import { CharacterModel } from "./data/actor.ts";
@@ -25,8 +29,6 @@ Hooks.once("init", () => {
         planCombatant: openCombatantPlanDialog,
     };
 
-    registerBlindPlanningSettings();
-
     game.settings?.register(SYSTEM_ID as never, "tokenBarsMigrated" as never, {
         name: "Token Bars Migrated",
         scope: "world",
@@ -34,6 +36,19 @@ Hooks.once("init", () => {
         type: Boolean,
         default: false,
     } as never);
+
+    // Point-to-point User queries so secret blind-planning actions are sent ONLY to the active GM (never broadcast).
+    const queries = (CONFIG as unknown as { queries?: Record<string, unknown> }).queries;
+    if (queries) {
+        queries[`${SYSTEM_ID}.planSubmit`] = (
+            payload: unknown,
+            context?: { user?: User.Implementation },
+        ) => gmRecordPlan(payload as never, context?.user);
+        queries[`${SYSTEM_ID}.planClear`] = (
+            payload: unknown,
+            context?: { user?: User.Implementation },
+        ) => gmClearPlan(payload as never, context?.user);
+    }
 
     // Documents & DataModels
     CONFIG.Actor.documentClass = PaintedLandsActor as never;
@@ -51,7 +66,7 @@ Hooks.once("init", () => {
     CONFIG.Actor.trackableAttributes = {
         character: {
             bar: ["health", "poise"],
-            value: ["ac"],
+            value: [],
         },
     };
 
@@ -76,13 +91,21 @@ Hooks.once("init", () => {
     // Poise IS initiative; Combat#rollInitiative sets initiative directly from current Poise.
     CONFIG.Combat.initiative = { formula: "@poise.value", decimals: 0 };
 
-    CONFIG.statusEffects = STATUSES.map(({ id, name, img, description, category }) => ({
-        id,
-        name,
-        img,
-        description,
-        system: { category, endsWithCombat: true, bleedFormula: "", summary: description },
-    })) as never;
+    // Mutate Foundry v14's statusEffects Proxy in-place (replacing it with a plain array breaks toggleStatusEffect
+    // lookup by status ID) and preserve "dead" so Combat Tracker "Mark Defeated" keeps working.
+    const statusProxy = CONFIG.statusEffects as unknown as { length: number; [key: string]: unknown };
+    const deadStatus = statusProxy.dead ?? { id: "dead", name: "EFFECT.StatusDead", img: "icons/svg/skull.svg" };
+    statusProxy.length = 0;
+    statusProxy.dead = deadStatus;
+    for (const { id, name, img, description, category } of STATUSES) {
+        statusProxy[id] = {
+            id,
+            name,
+            img,
+            description,
+            system: { category, endsWithCombat: true, bleedFormula: "", summary: description },
+        };
+    }
 
     // Sheets
     const { DocumentSheetConfig } = foundry.applications.apps;
