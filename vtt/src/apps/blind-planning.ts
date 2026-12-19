@@ -134,7 +134,10 @@ export function gmPurgeCombatPlans(combatId: string): Promise<void> {
     });
 }
 
-/** GM-side reveal: sort all queued actions by Poise descending, sync initiatives if at start of round, post round table, and clear queue. */
+/**
+ * GM-side reveal: sort all queued actions by Poise descending, sync initiatives if in Planning Phase,
+ * post the round action table, clear the queue, and start the round's turn order (turn 0).
+ */
 export function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.Implementation | null> {
     return enqueueGmPlan(async () => {
         if (!game.user?.isGM) return null;
@@ -149,14 +152,15 @@ export function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.I
             return null;
         }
 
-        // Only re-sort turn order at the start of a round (turn === 0 or not yet started) so mid-round reveals don't let anyone act twice.
-        if (!combat.started || (combat.turn ?? 0) === 0) {
-            const initUpdates = roundPlans
-                .filter((p) => combat.combatants.has(p.combatantId))
-                .map((p) => ({ _id: p.combatantId, initiative: p.poise }));
-            if (initUpdates.length) {
-                await combat.updateEmbeddedDocuments("Combatant", initUpdates as never);
-            }
+        // If combat hasn't started yet, start it first (snapshots pre-combat Poise, applies armor/shield start rules, enters Round 1 Planning).
+        if (!combat.started) {
+            await combat.startCombat();
+        }
+
+        // Only re-sort turn order while still in Planning Phase (`turn === null`) so mid-round reveals don't reshuffle active turns.
+        const inPlanning = combat.turn === null;
+        if (inPlanning) {
+            await combat.syncPoiseInitiatives();
         }
 
         const rows = roundPlans
@@ -196,7 +200,14 @@ export function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.I
         await combat.update({ [`flags.${SYSTEM_ID}.readyList`]: [] } as never);
         for (const p of roundPlans) localSubmitted.delete(localKey(combat.id!, round, p.combatantId));
 
-        return (await ChatMessage.create({ content: html } as never)) as ChatMessage.Implementation;
+        const msg = (await ChatMessage.create({ content: html } as never)) as ChatMessage.Implementation;
+
+        // Begin the round's turn order (turn 0, highest Poise) once actions are revealed.
+        if (inPlanning && combat.turns.length > 0) {
+            await combat.nextTurn();
+        }
+
+        return msg;
     });
 }
 
@@ -302,7 +313,8 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
             })
             .sort((a, b) => b.poise - a.poise);
 
-        const midRound = Boolean(combat.started && (combat.turn ?? 0) > 0);
+        const isPlanning = Boolean(!combat.started || combat.turn === null);
+        const midRound = Boolean(combat.started && combat.turn !== null);
 
         return {
             ...context,
@@ -310,6 +322,7 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
             combatId: combat.id,
             round,
             started: combat.started,
+            isPlanning,
             midRound,
             isGM: Boolean(game.user?.isGM),
             readyCount: readyMap.size,
@@ -388,7 +401,7 @@ export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) 
     static async #onSyncPoise(this: BlindPlanningApp): Promise<void> {
         const combat = activeCombat();
         if (!combat) return;
-        if (combat.started && (combat.turn ?? 0) > 0) {
+        if (combat.started && combat.turn !== null) {
             ui.notifications?.warn("Turn order is fixed for the round once turns have begun.");
             return;
         }

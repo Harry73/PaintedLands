@@ -1,12 +1,16 @@
 /**
  * PaintedLandsCombat:
  * - Turn order is Poise descending (highest Poise goes first; rollInitiative sets initiative = current Poise).
+ * - Every round begins in a Planning Phase (`turn === null`, nobody's turn yet) so combatants can secretly lock in
+ *   their actions in Blind Round Planning before turn order starts. Clicking "Reveal & Start Round" (or Next Turn)
+ *   begins turn 0 with the highest-Poise combatant.
  * - On combat start (and when combatants join mid-combat): snapshots pre-combat Poise, applies combat-start Poise
  *   modifiers (Light Armor -10, Heavy Armor -15) and combat-start Tokens (Shield +1 Armor Token), and sets turn order.
- * - On nextRound (before super.nextRound selects turn 0): grants +5 * round Poise to living combatants (guarded by
- *   lastRampRound so rewinding/re-advancing never double-grants), re-syncs Poise initiatives BEFORE Foundry picks the
- *   next round's first combatant, clears blind-planning readyList, and posts an undoable round-ramp card.
- * - At start of turn: ticks any active Bleed effects on the acting combatant (bypassing AC and hit DR).
+ * - On nextRound: grants +5 * round Poise to living combatants (clamped 0..100 and guarded by lastRampRound so
+ *   rewinding/re-advancing never double-grants), re-syncs Poise initiatives, clears blind-planning readyList, posts an
+ *   undoable round-ramp card, and enters the next round's Planning Phase (`turn === null`).
+ * - At start of turn: ticks any active Bleed effects on the acting combatant (bypassing AC and hit DR), skipped while
+ *   still in Planning Phase.
  * - On combat end (or when a combatant leaves mid-combat): restores pre-combat Poise, clears all Accuracy & Armor
  *   Tokens, and removes endsWithCombat effects.
  */
@@ -84,7 +88,12 @@ export class PaintedLandsCombat extends Combat {
         if (ids.length) await this.rollInitiative(ids);
     }
 
-    /** Snapshot pre-combat Poise, apply combat-start Poise/Token modifiers, and set turn order before Round 1. */
+    /** True when the combat has started and the current round is in its Planning Phase (nobody's turn yet). */
+    get isPlanningPhase(): boolean {
+        return this.started && this.turn === null;
+    }
+
+    /** Snapshot pre-combat Poise, apply combat-start Poise/Token modifiers, sync Poise order, and enter Round 1 Planning. */
     override async startCombat(): Promise<this> {
         const seen = new Set<string>();
         for (const combatant of this.combatants) {
@@ -98,11 +107,10 @@ export class PaintedLandsCombat extends Combat {
     }
 
     /**
-     * Advance to the next round:
+     * Advance to the next round's Planning Phase (`turn: null`):
      * 1. Apply the end-of-round +5 * round Poise ramp once per round (guarded by lastRampRound so Next -> Prev -> Next
      *    never double-grants).
-     * 2. Re-sync Poise initiatives BEFORE super.nextRound() so Foundry selects turn 0 from the new Poise order instead
-     *    of preserving the previous round's first combatant and skipping whoever rose to the top.
+     * 2. Re-sync Poise initiatives so the tracker shows the new round's Poise order during Planning.
      */
     override async nextRound(): Promise<this> {
         const endedRound = this.round;
@@ -164,10 +172,42 @@ export class PaintedLandsCombat extends Combat {
                 await this.update({ [`flags.${SYSTEM_ID}.readyList`]: [] } as never);
             }
 
-            // Re-sort initiatives BEFORE super.nextRound() chooses turn = 0 for the new round!
             await this.syncPoiseInitiatives();
         }
         return super.nextRound();
+    }
+
+    /** Stepping back from turn 0 returns to this round's Planning Phase; stepping back from Planning goes to the previous round. */
+    override async previousTurn(): Promise<this> {
+        if (this.round === 0) return this;
+        if (this.turn === 0) {
+            await this.update({ round: this.round, turn: null } as never);
+            return this;
+        }
+        if (this.turn === null) {
+            return this.previousRound();
+        }
+        return super.previousTurn();
+    }
+
+    /**
+     * Foundry core checks `previous.turn < current.turn` for same-round turn advancement. In JS `null < 0` is false,
+     * so leaving Planning (`turn === null`) for turn 0 skips `_onStartTurn` unless we trigger it here.
+     */
+    protected override async _manageTurnEvents(): Promise<void> {
+        const prevRound = this.previous?.round;
+        const prevTurn = this.previous?.turn;
+        await super._manageTurnEvents();
+        if (
+            game.user?.isActiveGM &&
+            this.started &&
+            prevRound === this.round &&
+            prevTurn === null &&
+            this.turn === 0 &&
+            this.combatant
+        ) {
+            await this._onStartTurn(this.combatant as never, { round: this.round, turn: 0, skipped: false } as never);
+        }
     }
 
     /** Late joiners added mid-combat still get their pre-combat snapshot, armor/shield start effects, and Poise initiative. */
@@ -228,7 +268,9 @@ export class PaintedLandsCombat extends Combat {
 
     protected override async _onStartTurn(...args: Parameters<Combat["_onStartTurn"]>): Promise<void> {
         await super._onStartTurn(...args);
-        const combatant = args[0];
+        const [combatant, context] = args as [Combatant.Implementation | undefined, { skipped?: boolean } | undefined];
+        // Do not tick Bleed while in Planning Phase (turn === null) or for Foundry's synthetic skipped turn-0 interval.
+        if (this.turn === null || context?.skipped) return;
         const actor = combatant?.actor as Actor.Implementation | null;
         if (!actor) return;
 
@@ -247,13 +289,41 @@ export class PaintedLandsCombat extends Combat {
     }
 }
 
-/** Register Combat Tracker UI integration (Blind Planning button). */
+/** Register Combat lifecycle & Tracker UI hooks (Planning Phase entry + Blind Planning bar). */
 export function registerCombatHooks(): void {
-    Hooks.on("renderCombatTracker", (_app: unknown, html: HTMLElement) => {
+    // Enter every round in Planning Phase (`turn: null`, nobody's turn yet) until Reveal Round or Next Turn begins turns.
+    Hooks.on("combatStart" as never, ((combat: Combat, updateData: { round?: number; turn?: number | null }) => {
+        if (combat instanceof PaintedLandsCombat) updateData.turn = null;
+    }) as never);
+    Hooks.on(
+        "combatRound" as never,
+        ((combat: Combat, updateData: { round?: number; turn?: number | null }, options?: { direction?: number }) => {
+            if (combat instanceof PaintedLandsCombat && options?.direction === 1) updateData.turn = null;
+        }) as never,
+    );
+
+    Hooks.on("renderCombatTracker", (app: { viewed?: Combat | null }, html: HTMLElement) => {
         const root = html instanceof HTMLElement ? html : (html as unknown as [HTMLElement])[0];
-        if (!root || root.querySelector(".pl-open-planning")) return;
-        const header = root.querySelector(".combat-tracker-header .encounter-controls, .combat-tracker-header");
+        if (!root) return;
+        const header = root.querySelector(".combat-tracker-header");
         if (!header) return;
+        header.querySelector(".pl-tracker-bar")?.remove();
+
+        const combat = app?.viewed as PaintedLandsCombat | null;
+        if (!combat) return;
+
+        const bar = document.createElement("div");
+        bar.className = "pl-tracker-bar";
+
+        if (combat.started && combat.turn === null) {
+            const flags = (combat.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+            const readyCount = Array.isArray(flags?.readyList) ? flags.readyList.length : 0;
+            const badge = document.createElement("span");
+            badge.className = "pl-badge pl-badge-warn";
+            badge.textContent = `Planning · ${readyCount}/${combat.combatants.size} Ready`;
+            bar.appendChild(badge);
+        }
+
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "pl-open-planning";
@@ -262,6 +332,8 @@ export function registerCombatHooks(): void {
         btn.addEventListener("click", () => {
             void import("../apps/blind-planning.ts").then(({ openBlindPlanning }) => openBlindPlanning());
         });
-        header.appendChild(btn);
+        bar.appendChild(btn);
+
+        header.appendChild(bar);
     });
 }

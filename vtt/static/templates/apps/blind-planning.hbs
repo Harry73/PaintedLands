@@ -1,24 +1,29 @@
 <div class="pl-planning-body">
   {{#if hasCombat}}
   <header class="pl-planning-header">
-    <div>
+    <div class="pl-planning-status">
       <strong>Round {{round}}</strong>
+      {{#if midRound}}
+      <span class="pl-badge pl-badge-gain">In Turn Order</span>
+      {{else}}
+      <span class="pl-badge pl-badge-warn">Planning Phase</span>
+      {{/if}}
       <span class="pl-muted">· {{readyCount}} / {{totalCount}} Ready</span>
     </div>
     {{#if isGM}}
     <div class="pl-row-actions">
-      <button type="button" class="pl-btn-sm" data-action="syncPoise" {{#if midRound}}disabled title="Turn order is locked mid-round once turns have begun"{{else}}title="Sync Combat Tracker turn order to current Poise"{{/if}}>
+      <button type="button" class="pl-btn-sm" data-action="syncPoise" {{#if midRound}}disabled title="Turn order is locked once the round's turns have begun"{{else}}title="Sync Combat Tracker turn order to current Poise"{{/if}}>
         <i class="fa-solid fa-arrow-down-9-1"></i> Sync Poise
       </button>
-      <button type="button" class="pl-btn-use" data-action="revealRound" {{#if (eq readyCount 0)}}disabled{{/if}}>
-        <i class="fa-solid fa-eye"></i> Reveal Round
+      <button type="button" class="pl-btn-use" data-action="revealRound" {{#if (eq readyCount 0)}}disabled{{/if}} title="{{#if isPlanning}}Reveal all queued actions sorted by Poise and begin turn order{{else}}Reveal queued actions without changing the current turn{{/if}}">
+        <i class="fa-solid fa-eye"></i> {{#if isPlanning}}Reveal &amp; Start Round{{else}}Reveal Actions{{/if}}
       </button>
     </div>
     {{/if}}
   </header>
 
   <p class="pl-hint">
-    Each combatant secretly picks their Move or Action and locks in Ready. Actions stay hidden from other players until the GM clicks <strong>Reveal Round</strong>.
+    Before each round's turns begin, every combatant secretly picks their Move or Action and locks in Ready. When the GM clicks <strong>Reveal &amp; Start Round</strong>, all actions are posted in Poise order and turn 1 begins.
   </p>
 
   <div class="pl-planning-list">

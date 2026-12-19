@@ -310,9 +310,19 @@ test("Knife Juggling Shortblades crit-tier upgrade grants incremental Poise (not
     }
 });
 
-test("combat lifecycle: Poise reversal turn-0 order, rewind no-double-ramp, late join/leave, blind planning", async () => {
+test("combat lifecycle: Planning phase before turns, Bleed timing, Poise reversal, rewind no-double-ramp, late join/leave", async () => {
     const fx = await fixture();
     try {
+        // Put a 1d4 Bleed on Hero to verify Bleed does NOT tick during Planning, and DOES tick when turn 0 actually starts!
+        await fx.hero.createEmbeddedDocuments("ActiveEffect", [
+            {
+                name: "Bleed (1d4)",
+                img: "icons/svg/blood.svg",
+                statuses: ["bleed"],
+                system: { category: "condition", bleedFormula: "1d4", endsWithCombat: true, summary: "Bleed test" },
+            },
+        ]);
+
         const combat = await fx.createCombat({ active: true });
         const created = await combat.createEmbeddedDocuments("Combatant", [
             { tokenId: fx.heroToken.id, actorId: fx.hero.id, sceneId: fx.scene.id },
@@ -324,9 +334,13 @@ test("combat lifecycle: Poise reversal turn-0 order, rewind no-double-ramp, late
 
         await combat.startCombat();
         await until(() => fx.hero.system.poise.preCombat === 60 && cHero.initiative === 60 && cEnemy.initiative === 45);
-        equal(combat.combatant?.actorId, fx.hero.id, "Round 1 starts on Hero (60 > 45)");
+        equal(combat.round, 1, "started in Round 1");
+        equal(combat.turn, null, "Round 1 starts in Planning Phase (no active turn yet)");
+        equal(combat.combatant, null, "nobody's turn during Planning Phase");
+        await new Promise((r) => setTimeout(r, 150));
+        equal(fx.hero.system.health.value, 40, "Bleed must NOT tick during Planning Phase");
 
-        // Blind planning: lock in both, then reveal
+        // Blind planning: lock in both, then Reveal & Start Round -> posts actions AND begins turn 0 (Hero)!
         game.paintedLands.openPlanning();
         await until(
             () =>
@@ -351,15 +365,30 @@ test("combat lifecycle: Poise reversal turn-0 order, rewind no-double-ramp, late
         });
         const beforeReveal = game.messages.size;
         revealBtn.click();
-        const revealMsg = await until(() => (game.messages.size > beforeReveal ? [...game.messages].at(-1) : null));
+        await until(() => combat.turn === 0 && combat.combatant?.actorId === fx.hero.id);
+        const revealMsg = [...game.messages].slice(beforeReveal).find((m) => m.content.includes("Actions Revealed"));
+        assert(revealMsg, "reveal message posted");
         assert(revealMsg.content.includes("Straight Slash on Bandit"), "reveal includes hero action");
         assert(revealMsg.content.indexOf("Test Hero") < revealMsg.content.indexOf("Test Bandit"), "higher Poise listed first");
+        // Now that Hero's turn 0 actually started, Bleed MUST have ticked once!
+        await until(() => fx.hero.system.health.value < 40);
 
-        // Reversal test: Hero drops Poise to 30 (below Bandit's 45) -> Round 2 MUST start on Bandit at turn 0!
+        // previousTurn from turn 0 returns to Round 1 Planning Phase (turn === null)
+        await combat.previousTurn();
+        equal(combat.round, 1, "still Round 1");
+        equal(combat.turn, null, "previousTurn from turn 0 returns to Planning Phase");
+
+        // Reversal test: Hero drops Poise to 30 (below Bandit's 45) -> Round 2 enters Planning Phase, then starts on Bandit!
         await fx.hero.update({ "system.poise.value": 30 });
         await combat.nextRound();
         await until(() => fx.hero.system.poise.value === 35 && fx.enemy.system.poise.value === 50);
-        equal(combat.turn, 0, "Round 2 starts at turn 0");
+        equal(combat.round, 2, "advanced to Round 2");
+        equal(combat.turn, null, "Round 2 starts in Planning Phase (nobody's turn yet)");
+        equal(combat.combatant, null, "no active combatant during Round 2 Planning");
+
+        // Begin Round 2 turn order -> Bandit (50) acts FIRST at turn 0!
+        await combat.nextTurn();
+        equal(combat.turn, 0, "Round 2 turns start at turn 0");
         equal(combat.combatant?.actorId, fx.enemy.id, "Bandit (50) acts FIRST in Round 2 (not skipped!)");
 
         // Rewind + re-advance must NOT double-grant Round 1's +5 Poise!
@@ -368,6 +397,7 @@ test("combat lifecycle: Poise reversal turn-0 order, rewind no-double-ramp, late
         await new Promise((r) => setTimeout(r, 200));
         equal(fx.hero.system.poise.value, 35, "rewinding and re-advancing did not double-grant Poise");
         equal(fx.enemy.system.poise.value, 50, "Bandit Poise unchanged on re-advance");
+        equal(combat.turn, null, "re-entering Round 2 lands in Planning Phase");
 
         // Late joiner gets snapshot + armor penalty + shield token; removing cleans them up!
         const late = fx.trackActor(
@@ -383,10 +413,10 @@ test("combat lifecycle: Poise reversal turn-0 order, rewind no-double-ramp, late
         await combat.deleteEmbeddedDocuments("Combatant", [cLate.id]);
         await until(() => late.system.poise.value === 50 && late.system.poise.preCombat === null && late.system.tokens.armor === 0);
 
-        // End combat -> pre-combat Poise restored, tokens cleared
+        // End combat -> pre-combat Poise restored, tokens cleared, Bleed removed
         await fx.hero.adjustTokens(2, 1);
         await combat.delete();
-        await until(() => fx.hero.system.poise.value === 60 && fx.hero.system.tokens.accuracy === 0);
+        await until(() => fx.hero.system.poise.value === 60 && fx.hero.system.tokens.accuracy === 0 && fx.hero.effects.size === 0);
     } finally {
         await fx.cleanup();
     }
