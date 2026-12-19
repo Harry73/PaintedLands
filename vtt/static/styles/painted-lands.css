@@ -320,6 +320,24 @@
     gap: 8px;
 }
 
+.pl-drag-handle {
+    color: var(--pl-muted);
+    opacity: 0.55;
+    cursor: grab;
+    font-size: 0.78rem;
+    flex: 0 0 auto;
+}
+
+.pl-move-row.draggable:hover .pl-drag-handle,
+tr.draggable:hover .pl-drag-handle {
+    opacity: 1;
+}
+
+.pl-plan-dialog select option:disabled {
+    color: #8a8175;
+    font-style: italic;
+}
+
 .pl-move-order {
     font-size: 0.75rem;
     color: var(--pl-muted);

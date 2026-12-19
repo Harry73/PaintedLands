@@ -57,6 +57,7 @@ try {
     const { MoveModel, EquipmentModel, SpellModel } = await vite.ssrLoadModule("/src/data/item.ts");
     const { PaintedLandsEffectModel } = await vite.ssrLoadModule("/src/data/effect.ts");
     const dice = await vite.ssrLoadModule("/src/rules/dice.ts");
+    const movesRules = await vite.ssrLoadModule("/src/rules/moves.ts");
     const tokens = await vite.ssrLoadModule("/src/rules/tokens.ts");
     const parser = await vite.ssrLoadModule("/src/rules/move-parser.ts");
     const moveRoll = await vite.ssrLoadModule("/src/rolls/move.ts");
@@ -211,6 +212,20 @@ try {
         assert.equal(dice.clampPoise(135), 100);
         assert.equal(dice.roundEndPoiseGain(1), 5);
         assert.equal(dice.roundEndPoiseGain(3), 15);
+
+        // Move Poise eligibility (checks both requirement AND negative cost)
+        assert.equal(movesRules.checkMovePoiseEligibility({ poiseRequirement: 70, poiseCost: -20 }, 70).eligible, true);
+        assert.equal(movesRules.checkMovePoiseEligibility({ poiseRequirement: 70, poiseCost: -20 }, 65).eligible, false);
+        assert.equal(movesRules.checkMovePoiseEligibility({ poiseRequirement: 70, poiseCost: -20 }, 65).reason, "needs 70 Poise");
+        assert.equal(movesRules.checkMovePoiseEligibility({ poiseRequirement: 0, poiseCost: -15 }, 15).eligible, true);
+        assert.equal(movesRules.checkMovePoiseEligibility({ poiseRequirement: 0, poiseCost: -15 }, 10).eligible, false);
+        assert.equal(movesRules.checkMovePoiseEligibility({ poiseRequirement: 0, poiseCost: -15 }, 10).reason, "costs 15 Poise");
+        assert.equal(movesRules.checkMovePoiseEligibility({ poiseRequirement: 0, poiseCost: 20 }, 0).eligible, true);
+
+        // Move ordering respects item.sort before rulebook order
+        const fakeA: any = { sort: 200, system: { order: 1 } };
+        const fakeB: any = { sort: 100, system: { order: 10 } };
+        assert.deepEqual([fakeA, fakeB].sort(movesRules.compareMoveItems), [fakeB, fakeA], "item.sort overrides rulebook order");
 
         // CharacterModel schema clamps Poise to [0, 100]
         const overPoise = makeActor({ poise: { value: 140, preCombat: 120 } });

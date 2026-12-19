@@ -16,6 +16,7 @@ import {
     type AdvMode,
 } from "../rules/dice.ts";
 import type { CritRule } from "../rules/move-parser.ts";
+import { checkMovePoiseEligibility } from "../rules/moves.ts";
 import { applyTokenDelta } from "../rules/tokens.ts";
 
 /**
@@ -264,7 +265,7 @@ export async function promptAndUseMove(
     const move = item.system as unknown as MoveModel;
     const auto = move.automation;
 
-    const belowPoiseReq = move.poiseRequirement > 0 && actorSys.poise.value < move.poiseRequirement;
+    const poiseCheck = checkMovePoiseEligibility(move, actorSys.poise.value);
 
     let input: MoveRollInput = {
         mode: "neutral",
@@ -273,7 +274,7 @@ export async function promptAndUseMove(
         tokenChoiceKind: "accuracy",
     };
 
-    const needsDialog = !skipDialog && (auto.isAttack || auto.tokenChoice > 0 || belowPoiseReq);
+    const needsDialog = !skipDialog && (auto.isAttack || auto.tokenChoice > 0 || !poiseCheck.eligible);
     if (needsDialog) {
         const reqList = move.additionalRequirements.length
             ? `<div class="pl-dialog-reqs"><strong>Requirements:</strong> ${move.additionalRequirements.map(esc).join(" · ")}</div>`
@@ -285,8 +286,12 @@ export async function promptAndUseMove(
         const posHint = posTexts.length
             ? `<div class="pl-dialog-hint"><i class="fa-solid fa-compass"></i> ${posTexts.map(esc).join(" · ")}</div>`
             : "";
-        const poiseWarn = belowPoiseReq
-            ? `<div class="pl-dialog-warn"><i class="fa-solid fa-triangle-exclamation"></i> Requires ${move.poiseRequirement} Poise (current: ${actorSys.poise.value}). You can still execute if the GM allows.</div>`
+        const poiseWarn = !poiseCheck.eligible
+            ? `<div class="pl-dialog-warn"><i class="fa-solid fa-triangle-exclamation"></i> ${
+                  poiseCheck.missingRequirement
+                      ? `Requires ${move.poiseRequirement} Poise`
+                      : `Costs ${-move.poiseCost} Poise`
+              } (current: ${actorSys.poise.value}). You can still execute if the GM allows.</div>`
             : "";
         const tokenChoiceField =
             auto.tokenChoice > 0

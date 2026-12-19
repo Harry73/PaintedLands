@@ -25,6 +25,7 @@ import type { EquipmentModel, MoveModel, SpellModel } from "../data/item.ts";
 import { deleteExisting } from "../documents/delete-existing.ts";
 import type { PaintedLandsActor } from "../documents/actor.ts";
 import { clampPoise } from "../rules/dice.ts";
+import { checkMovePoiseEligibility, compareMoveItems, getGroupedActorMoves } from "../rules/moves.ts";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
@@ -134,49 +135,44 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             value: sys.skills.magic[key],
         }));
 
-        // Moves grouped by weapon skill; equipped mainhand weapon's skill comes first.
+        // Moves sorted by user drag-and-drop `item.sort` (tiebreak rulebook `order`); equipped mainhand weapon's skill group comes first.
+        const toMoveRow = (item: Item.Implementation) => {
+            const ms = item.system as unknown as MoveModel;
+            const poiseCheck = checkMovePoiseEligibility(ms, sys.poise.value);
+            return {
+                id: item.id!,
+                name: item.name,
+                img: item.img,
+                weaponSkill: ms.weaponSkill as WeaponSkillKey,
+                weaponLabel: WEAPON_SKILLS[ms.weaponSkill as WeaponSkillKey]?.label ?? ms.weaponSkill,
+                order: ms.order,
+                poiseRequirement: ms.poiseRequirement,
+                poiseRequirementLabel: ms.poiseRequirementLabel,
+                poiseCost: ms.poiseCost,
+                poiseCostLabel: ms.poiseCostLabel,
+                poisePositive: ms.poiseCost > 0,
+                poiseNegative: ms.poiseCost < 0,
+                metPoise: poiseCheck.eligible,
+                poiseIneligibleReason: poiseCheck.reason,
+                summary: summarizeMove(ms),
+                additionalRequirements: ms.additionalRequirements,
+                effects: ms.effects,
+                description: ms.description,
+            };
+        };
+
         const ownedMoves = [...actor.items]
             .filter((i) => i.type === "move")
-            .map((item) => {
-                const ms = item.system as unknown as MoveModel;
-                const metPoise = ms.poiseRequirement <= 0 || sys.poise.value >= ms.poiseRequirement;
-                return {
-                    id: item.id!,
-                    name: item.name,
-                    img: item.img,
-                    weaponSkill: ms.weaponSkill as WeaponSkillKey,
-                    weaponLabel: WEAPON_SKILLS[ms.weaponSkill as WeaponSkillKey]?.label ?? ms.weaponSkill,
-                    order: ms.order,
-                    poiseRequirement: ms.poiseRequirement,
-                    poiseRequirementLabel: ms.poiseRequirementLabel,
-                    poiseCost: ms.poiseCost,
-                    poiseCostLabel: ms.poiseCostLabel,
-                    poisePositive: ms.poiseCost > 0,
-                    poiseNegative: ms.poiseCost < 0,
-                    metPoise,
-                    summary: summarizeMove(ms),
-                    additionalRequirements: ms.additionalRequirements,
-                    effects: ms.effects,
-                    description: ms.description,
-                };
-            })
-            .sort((a, b) => a.order - b.order);
+            .sort(compareMoveItems)
+            .map(toMoveRow);
 
-        const skillOrder = [...WEAPON_SKILL_KEYS].sort((a, b) => {
-            if (a === sys.mainhandWeapon) return -1;
-            if (b === sys.mainhandWeapon) return 1;
-            return WEAPON_SKILL_KEYS.indexOf(a) - WEAPON_SKILL_KEYS.indexOf(b);
-        });
-
-        const moveGroups = skillOrder
-            .map((key) => ({
-                key,
-                label: WEAPON_SKILLS[key].label,
-                isEquipped: key === sys.mainhandWeapon,
-                skillLevel: sys.skills.weapon[key],
-                moves: ownedMoves.filter((m) => m.weaponSkill === key),
-            }))
-            .filter((g) => g.moves.length > 0);
+        const moveGroups = getGroupedActorMoves(actor as unknown as Actor.Implementation).map((g) => ({
+            key: g.key,
+            label: WEAPON_SKILLS[g.key].label,
+            isEquipped: g.isEquipped,
+            skillLevel: sys.skills.weapon[g.key],
+            moves: g.moves.map(toMoveRow),
+        }));
 
         const ownedSpells = [...actor.items]
             .filter((i) => i.type === "spell")
@@ -326,6 +322,20 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             }
         }
         return super._onDropItem(event, item);
+    }
+
+    /** Guard drag-and-drop sorting so moves only sort against sibling move rows (and within their skill group on Actions). */
+    protected override _onSortItem(event: DragEvent, item: Item.Implementation): Promise<Item.Implementation[]> | void {
+        const dropTarget = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-item-id]");
+        const targetId = dropTarget?.dataset.itemId;
+        const target = targetId ? this.plActor.items.get(targetId) : null;
+        if (!target || target.type !== item.type) return;
+        if (item.type === "move" && dropTarget?.closest(".pl-move-group")) {
+            const srcSkill = (item.system as unknown as MoveModel).weaponSkill;
+            const tgtSkill = (target.system as unknown as MoveModel).weaponSkill;
+            if (srcSkill !== tgtSkill) return;
+        }
+        return super._onSortItem(event, item);
     }
 
     /* -------------------------------------------- */

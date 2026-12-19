@@ -538,6 +538,45 @@ test("character tokens display red Health (bar1) and blue Poise (bar2) bars", as
     }
 });
 
+test("plan selection matches sheet move sort order and disables ineligible moves by Poise req/cost", async () => {
+    const fx = await fixture();
+    try {
+        const straight = await addFromPack(fx.hero, "moves", "Straight Slash"); // -10 Poise, Req None
+        const precise = await addFromPack(fx.hero, "moves", "Precision Slash"); // -15 Poise, Req None
+        const swallow = await addFromPack(fx.hero, "moves", "Swallow Reversal"); // -30 Poise, Req 90
+
+        // Reorder via item.sort (simulating drag-and-drop: Swallow first, Straight second, Precision third)
+        await fx.hero.updateEmbeddedDocuments("Item", [
+            { _id: swallow.id, sort: 100 },
+            { _id: straight.id, sort: 200 },
+            { _id: precise.id, sort: 300 },
+        ]);
+
+        // At 10 Poise: Straight Slash (-10) is affordable; Precision Slash (-15) fails cost; Swallow Reversal (Req 90) fails req
+        await fx.hero.update({ "system.poise.value": 10 });
+        const combat = await fx.createCombat({ active: true });
+        const [cHero] = await combat.createEmbeddedDocuments("Combatant", [
+            { tokenId: fx.heroToken.id, actorId: fx.hero.id, sceneId: fx.scene.id },
+        ]);
+        await combat.startCombat();
+        await ui.combat.render({ force: true });
+
+        const planBtn = await until(() =>
+            document.querySelector(`#combat [data-pl-action="planCombatant"][data-combatant-id="${cHero.id}"]`),
+        );
+        planBtn.click();
+        const dlg = await until(() => document.querySelector(`#painted-lands-plan-${cHero.id}`));
+        const opts = [...dlg.querySelectorAll('select[name="presetAction"] optgroup[label="Longblades"] option')];
+        equal(opts.map((o) => o.value).join(","), "Swallow Reversal,Straight Slash,Precision Slash", "Plan list matches sheet sort order");
+        equal(opts[0].disabled, true, "Swallow Reversal disabled (needs 90 Poise)");
+        equal(opts[1].disabled, false, "Straight Slash enabled (costs 10, has 10)");
+        equal(opts[2].disabled, true, "Precision Slash disabled (costs 15, only has 10)");
+        dlg.querySelector('button[data-action="cancel"]').click();
+    } finally {
+        await fx.cleanup();
+    }
+});
+
 test("spell healing posts undoable recovery card", async () => {
     const fx = await fixture();
     try {

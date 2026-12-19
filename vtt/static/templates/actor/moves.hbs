@@ -25,8 +25,8 @@
       </thead>
       <tbody>
         {{#each ownedMoves as |m|}}
-        <tr data-item-id="{{m.id}}">
-          <td>{{m.order}}</td>
+        <tr class="draggable" data-item-id="{{m.id}}">
+          <td><i class="fa-solid fa-grip-vertical pl-drag-handle" title="Drag to reorder"></i> {{m.order}}</td>
           <td><a data-action="editItem">{{m.name}}</a></td>
           <td>{{m.weaponLabel}}</td>
           <td>{{m.poiseRequirementLabel}}</td>

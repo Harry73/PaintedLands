@@ -28,8 +28,9 @@
         </h4>
         <div class="pl-move-list">
           {{#each group.moves as |m|}}
-          <div class="pl-move-row {{#unless m.metPoise}}pl-move-locked{{/unless}}" data-item-id="{{m.id}}">
+          <div class="pl-move-row draggable {{#unless m.metPoise}}pl-move-locked{{/unless}}" data-item-id="{{m.id}}" {{#unless m.metPoise}}title="Unavailable: {{m.poiseIneligibleReason}}"{{/unless}}>
             <div class="pl-move-main">
+              <i class="fa-solid fa-grip-vertical pl-drag-handle" title="Drag to reorder"></i>
               <span class="pl-move-order">#{{m.order}}</span>
               <a class="pl-move-name" data-action="toggleMoveDetails" title="Click to inspect move details">{{m.name}}</a>
               <span class="pl-move-summary">{{m.summary}}</span>

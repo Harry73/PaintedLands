@@ -10,11 +10,12 @@
  * - All GM mutations (record, clear, reveal, purge) run through one serialized queue so simultaneous lock-ins and
  *   reveals never race.
  */
-import { BASIC_ACTIONS, SYSTEM_ID } from "../config.ts";
+import { BASIC_ACTIONS, SYSTEM_ID, WEAPON_SKILLS } from "../config.ts";
 import { esc } from "../chat/html.ts";
 import type { CharacterModel } from "../data/actor.ts";
 import type { MoveModel, SpellModel } from "../data/item.ts";
 import type { PaintedLandsCombat } from "../documents/combat.ts";
+import { checkMovePoiseEligibility, getGroupedActorMoves } from "../rules/moves.ts";
 import { requestPlanClear, requestPlanSubmit, type PlanClearPayload, type PlanSubmitPayload } from "../socket.ts";
 
 const SETTING_KEY = "secretPlans";
@@ -228,33 +229,62 @@ export function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.I
 /*  Per-Combatant Plan Popup Dialog             */
 /* -------------------------------------------- */
 
-function buildChoicesForActor(actor: Actor.Implementation, poise: number): { value: string; label: string }[] {
-    const choices: { value: string; label: string }[] = [];
-    const moves = [...actor.items]
-        .filter((i) => i.type === "move")
-        .sort((a, b) => (a.system as unknown as MoveModel).order - (b.system as unknown as MoveModel).order);
-    for (const m of moves) {
-        const ms = m.system as unknown as MoveModel;
-        const reqNote = ms.poiseRequirement > poise ? ` [needs ${ms.poiseRequirement}]` : "";
-        choices.push({
-            value: m.name ?? "Move",
-            label: `${m.name} (${ms.poiseCostLabel} Poise)${reqNote}`,
+interface PlanChoice {
+    value: string;
+    label: string;
+    disabled?: boolean;
+}
+
+interface PlanChoiceGroup {
+    label: string;
+    choices: PlanChoice[];
+}
+
+function buildChoiceGroupsForActor(actor: Actor.Implementation, poise: number): PlanChoiceGroup[] {
+    const groups: PlanChoiceGroup[] = [];
+
+    for (const grp of getGroupedActorMoves(actor)) {
+        const skillLabel = WEAPON_SKILLS[grp.key]?.label ?? grp.key;
+        const choices: PlanChoice[] = grp.moves.map((m) => {
+            const ms = m.system as unknown as MoveModel;
+            const check = checkMovePoiseEligibility(ms, poise);
+            const parts: string[] = [];
+            if (ms.poiseRequirement > 0) parts.push(`Req ${ms.poiseRequirement}`);
+            if (ms.poiseCost !== 0) parts.push(`${ms.poiseCostLabel} Poise`);
+            const meta = parts.length ? ` (${parts.join(", ")})` : "";
+            const reasonNote = !check.eligible ? ` — ${check.reason}` : "";
+            return {
+                value: m.name ?? "Move",
+                label: `${m.name}${meta}${reasonNote}`,
+                disabled: !check.eligible,
+            };
+        });
+        groups.push({ label: skillLabel, choices });
+    }
+
+    const spiritSpells = [...actor.items].filter(
+        (i) => i.type === "spell" && (i.system as unknown as SpellModel).school === "spiritwresting",
+    );
+    if (spiritSpells.length) {
+        groups.push({
+            label: "Spiritwresting Spells",
+            choices: spiritSpells.map((sp) => {
+                const ss = sp.system as unknown as SpellModel;
+                const status = ss.usedThisRest ? "Used this rest" : ss.charged ? "Charged" : "Uncharged";
+                return {
+                    value: `Cast ${sp.name}`,
+                    label: `${sp.name} (${status})`,
+                };
+            }),
         });
     }
-    const spells = [...actor.items].filter((i) => i.type === "spell");
-    for (const sp of spells) {
-        const ss = sp.system as unknown as SpellModel;
-        if (ss.school === "spiritwresting") {
-            choices.push({
-                value: `Cast ${sp.name}`,
-                label: `Spell: ${sp.name}${ss.charged ? " (Charged)" : " (Uncharged)"}`,
-            });
-        }
-    }
-    for (const ba of BASIC_ACTIONS) {
-        choices.push({ value: ba.name, label: `Action: ${ba.name}` });
-    }
-    return choices;
+
+    groups.push({
+        label: "Basic Actions",
+        choices: BASIC_ACTIONS.map((ba) => ({ value: ba.name, label: ba.name })),
+    });
+
+    return groups;
 }
 
 /** Open a focused popup dialog for one combatant to secretly pick and lock in their action for the current round. */
@@ -277,18 +307,19 @@ export async function openCombatantPlanDialog(
     const sys = actor.system as unknown as CharacterModel;
     const poise = sys.poise.value;
     const isReady = readyListOf(combat).some((r) => r.combatantId === combatant.id);
-    const choices = buildChoicesForActor(actor, poise);
+    const groups = buildChoiceGroupsForActor(actor, poise);
+    const allChoices = groups.flatMap((g) => g.choices);
 
     const existing = isReady ? getOwnSubmittedPlan(combat.id!, round, combatant.id!) : "";
     let selectedPreset = "";
     let customText = existing;
     if (existing) {
-        const exact = choices.find((c) => c.value === existing);
+        const exact = allChoices.find((c) => c.value === existing && !c.disabled);
         if (exact) {
             selectedPreset = exact.value;
             customText = "";
         } else {
-            const prefixed = choices.find((c) => existing.startsWith(`${c.value} — `));
+            const prefixed = allChoices.find((c) => !c.disabled && existing.startsWith(`${c.value} — `));
             if (prefixed) {
                 selectedPreset = prefixed.value;
                 customText = existing.slice(prefixed.value.length + 3);
@@ -296,10 +327,17 @@ export async function openCombatantPlanDialog(
         }
     }
 
-    const optionsHtml = choices
+    const optionsHtml = groups
         .map(
-            (ch) =>
-                `<option value="${esc(ch.value)}"${ch.value === selectedPreset ? " selected" : ""}>${esc(ch.label)}</option>`,
+            (g) =>
+                `<optgroup label="${esc(g.label)}">${g.choices
+                    .map(
+                        (ch) =>
+                            `<option value="${esc(ch.value)}"${ch.disabled ? " disabled" : ""}${
+                                ch.value === selectedPreset ? " selected" : ""
+                            }>${esc(ch.label)}</option>`,
+                    )
+                    .join("")}</optgroup>`,
         )
         .join("");
 
