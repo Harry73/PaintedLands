@@ -345,8 +345,22 @@ const PACKS: Record<string, () => FoundryDoc[]> = {
     equipment: buildEquipment,
 };
 
-async function assertPacksUnlocked(): Promise<void> {
-    for (const pack of Object.keys(PACKS)) {
+const force = process.argv.includes("--force");
+
+function hashDocs(docs: FoundryDoc[]): string {
+    return crypto.createHash("sha256").update(JSON.stringify(docs)).digest("hex");
+}
+
+function packIsUpToDate(pack: string, digest: string): boolean {
+    if (force) return false;
+    const outDir = path.join(OUT_DIR, pack);
+    const stampPath = path.join(SOURCE_DIR, `${pack}.sha256`);
+    if (!fs.existsSync(path.join(outDir, "CURRENT")) || !fs.existsSync(stampPath)) return false;
+    return fs.readFileSync(stampPath, "utf8").trim() === digest;
+}
+
+async function assertPacksUnlocked(packsToBuild: string[]): Promise<void> {
+    for (const pack of packsToBuild) {
         const dir = path.join(OUT_DIR, pack);
         if (!fs.existsSync(dir)) continue;
         const db = new ClassicLevel(dir);
@@ -355,7 +369,9 @@ async function assertPacksUnlocked(): Promise<void> {
         } catch (err) {
             const code = (err as { code?: string; cause?: { code?: string } }).cause?.code ?? (err as { code?: string }).code;
             if (code === "LEVEL_LOCKED") {
-                console.error(`packs/${pack} is locked by a running world. Close the world in Foundry and retry.`);
+                console.error(
+                    `packs/${pack} changed and is locked by a running world. Close the world in Foundry and retry (or run "npm run build:code" for JS/CSS/template-only updates).`,
+                );
                 process.exit(1);
             }
             throw err;
@@ -365,8 +381,7 @@ async function assertPacksUnlocked(): Promise<void> {
     }
 }
 
-await assertPacksUnlocked();
-
+const built: { pack: string; docs: FoundryDoc[]; digest: string }[] = [];
 for (const [pack, build] of Object.entries(PACKS)) {
     const docs = build();
     const ids = new Set<string>();
@@ -374,7 +389,19 @@ for (const [pack, build] of Object.entries(PACKS)) {
         if (ids.has(doc._id)) throw new Error(`Duplicate id ${doc._id} for "${doc.name}" in ${pack}`);
         ids.add(doc._id);
     }
+    const digest = hashDocs(docs);
+    if (packIsUpToDate(pack, digest)) {
+        console.log(`packs/${pack}: up to date (skipped)`);
+        continue;
+    }
+    built.push({ pack, docs, digest });
+}
 
+if (built.length) {
+    await assertPacksUnlocked(built.map((b) => b.pack));
+}
+
+for (const { pack, docs, digest } of built) {
     const srcDir = path.join(SOURCE_DIR, pack);
     fs.rmSync(srcDir, { recursive: true, force: true });
     fs.mkdirSync(srcDir, { recursive: true });
@@ -386,6 +413,7 @@ for (const [pack, build] of Object.entries(PACKS)) {
     const outDir = path.join(OUT_DIR, pack);
     fs.rmSync(outDir, { recursive: true, force: true });
     await compilePack(srcDir, outDir);
+    fs.writeFileSync(path.join(SOURCE_DIR, `${pack}.sha256`), `${digest}\n`);
     const folders = docs.filter((d) => d._key.startsWith("!folders!")).length;
     console.log(`packs/${pack}: ${docs.length - folders} items, ${folders} folders`);
 }
