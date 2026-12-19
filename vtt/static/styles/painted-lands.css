@@ -382,6 +382,13 @@ tr.draggable:hover .pl-drag-handle {
     opacity: 1;
 }
 
+.pl-plan-dialog select,
+.pl-plan-dialog input[type="text"] {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+}
+
 .pl-plan-dialog select option:disabled {
     color: #8a8175;
     font-style: italic;
