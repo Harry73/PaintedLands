@@ -199,17 +199,24 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
               ? `<span class="pl-badge pl-badge-gain">+${state.poiseCost} Poise</span>`
               : `<span class="pl-badge pl-badge-cost">${state.poiseCost} Poise</span>`;
 
+    const hasAttackMods = Boolean(state.accuracyMod || state.accuracyTokensSpent);
+    const attackSubParts: string[] = [];
+    if (hasAttackMods) {
+        let breakdown = `nat ${state.naturalRoll}`;
+        if (state.accuracyMod) breakdown += ` ${signed(state.accuracyMod)}`;
+        if (state.accuracyTokensSpent) breakdown += ` +${state.accuracyTokensSpent} Acc`;
+        attackSubParts.push(breakdown);
+    }
+    if (modeBadge) attackSubParts.push(modeBadge);
+    else if (!hasAttackMods) attackSubParts.push("2d6");
+
     const attackSection = state.isAttack
         ? `
         <div class="pl-roll-box">
             <div class="pl-roll-summary" data-card-action="toggleDice" title="Click to expand/collapse dice">
                 <span class="pl-roll-label">Attack</span>
                 <span class="pl-roll-total">${attackTotal}</span>
-                <span class="pl-roll-sub">
-                    nat ${state.naturalRoll}${state.accuracyMod ? ` ${signed(state.accuracyMod)}` : ""}${
-                        state.accuracyTokensSpent ? ` +${state.accuracyTokensSpent} Acc` : ""
-                    }${modeBadge ? ` · ${modeBadge}` : ""}
-                </span>
+                <span class="pl-roll-sub">${attackSubParts.join(" · ")}</span>
             </div>
             <div class="pl-dice-detail pl-collapsed">
                 ${renderDiceChips(state.attackDice)}
