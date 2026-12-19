@@ -65,9 +65,13 @@ def _convert_bulleted_lines_html(header, lines):
             else:
                 text += f'<li>{line}'
         elif current_depth > last_depth:
-            text += f'\n<ul>\n<li>{line}'
+            for _ in range(current_depth - last_depth):
+                text += '\n<ul>\n'
+            text += f'<li>{line}'
         else:
-            text += f'</li>\n</ul>\n<li>{line}'
+            for _ in range(last_depth - current_depth):
+                text += '</li>\n</ul>\n'
+            text += f'</li>\n<li>{line}'
 
         last_depth = current_depth
 

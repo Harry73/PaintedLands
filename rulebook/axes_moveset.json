@@ -10,8 +10,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Accuracy Modifier: -3 to hit",
-            "* Damage: 1d8 nonlethal"
+            "  * Accuracy Modifier: -3 to hit",
+            "  * Damage: 1d8 nonlethal"
         ]
     },
     {
@@ -25,8 +25,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Accuracy Modifier: -1 to hit",
-            "* Damage: 2d8"
+            "  * Accuracy Modifier: -1 to hit",
+            "  * Damage: 2d8"
         ]
     },
     {
@@ -40,8 +40,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Accuracy Modifier: -1 to hit",
-            "* Damage: 1d8"
+            "  * Accuracy Modifier: -1 to hit",
+            "  * Damage: 1d8"
         ]
     },
     {
@@ -55,10 +55,10 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 3d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 3x damage",
-            "* On Attack Roll of 11 - Deal 2x damage"
+            "  * Damage: 3d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Deal 3x damage",
+            "    * On Attack Roll of 11 - Deal 2x damage"
         ]
     },
     {
@@ -72,7 +72,7 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 1d8"
+            "  * Damage: 1d8"
         ]
     },
     {
@@ -99,7 +99,7 @@
         ],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
+            "  * Damage: 2d8",
             "* +1 Armor Token"
         ]
     },
@@ -116,9 +116,9 @@
         ],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 11 or 12 - Deal 2x damage"
+            "  * Damage: 2d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 11 or 12 - Deal 2x damage"
         ]
     },
     {
@@ -132,11 +132,11 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Instant Kill",
-            "* On Attack Roll of 11 - Deal 3x damage",
-            "* On Attack Roll of 10 - Deal 2x damage"
+            "  * Damage: 2d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Instant Kill",
+            "    * On Attack Roll of 11 - Deal 3x damage",
+            "    * On Attack Roll of 10 - Deal 2x damage"
         ]
     },
     {
@@ -150,11 +150,11 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 4d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Instant Kill",
-            "* On Attack Roll of 11 - Deal 3x damage",
-            "* On Attack Roll of 10 - Deal 2x damage"
+            "  * Damage: 4d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Instant Kill",
+            "    * On Attack Roll of 11 - Deal 3x damage",
+            "    * On Attack Roll of 10 - Deal 2x damage"
         ]
     },
     {
@@ -169,10 +169,10 @@
         "effects": [
             "* Maneuver Forward 1 or 2",
             "* Attack",
-            "* Damage: 2d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Instant Kill",
-            "* On Attack Roll of 11 - Deal 2x damage"
+            "  * Damage: 2d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Instant Kill",
+            "    * On Attack Roll of 11 - Deal 2x damage"
         ]
     },
     {
@@ -186,7 +186,7 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 1d8",
+            "  * Damage: 1d8",
             "* Maneuver Backward 1"
         ]
     },
@@ -242,10 +242,10 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 3x damage",
-            "* On Attack Roll of 11 - Deal 2x damage",
+            "  * Damage: 2d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Deal 3x damage",
+            "    * On Attack Roll of 11 - Deal 2x damage",
             "* If this move kills an enemy, ignore this move's poise cost and instead gain +20 poise"
         ]
     },
@@ -260,11 +260,11 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* This attack hits all enemies in the frontline and midline",
-            "* Damage: 3d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 3x damage",
-            "* On Attack Roll of 11 - Deal 2x damage"
+            "  * This attack hits all enemies in the frontline and midline",
+            "  * Damage: 3d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Deal 3x damage",
+            "    * On Attack Roll of 11 - Deal 2x damage"
         ]
     },
     {
@@ -278,10 +278,10 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* This attack ignores positional advantage and disadvantage",
-            "* Damage: 2d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 2x damage"
+            "  * This attack ignores positional advantage and disadvantage",
+            "  * Damage: 2d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Deal 2x damage"
         ]
     },
     {
@@ -295,8 +295,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* An enemy who takes damage from this move cannot maneuver backward this round"
+            "  * Damage: 2d8",
+            "  * An enemy who takes damage from this move cannot maneuver backward this round"
         ]
     },
     {
@@ -311,9 +311,9 @@
         "effects": [
             "* If you successfully executed a critical strike during your last turn, ignore this move's poise cost",
             "* Attack",
-            "* Damage: 3d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Instant Kill"
+            "  * Damage: 3d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Instant Kill"
         ]
     },
     {
@@ -327,8 +327,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* The target has -1 AC until the end of the next round"
+            "  * Damage: 2d8",
+            "  * The target has -1 AC until the end of the next round"
         ]
     },
     {
@@ -342,10 +342,10 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 3d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 2x damage",
-            "* The target's shield is destroyed"
+            "  * Damage: 3d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Deal 2x damage",
+            "  * The target's shield is destroyed"
         ]
     },
     {
@@ -359,8 +359,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* This attack ignores cover provided by trees or other similar narrow wooden constructs and destroys them",
-            "* Damage: 2d8"
+            "  * This attack ignores cover provided by trees or other similar narrow wooden constructs and destroys them",
+            "  * Damage: 2d8"
         ]
     },
     {
@@ -376,10 +376,10 @@
         ],
         "effects": [
             "* Attack",
-            "* Damage: 3d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 11 or 12 - Deal 3x damage",
-            "* The target has -1 AC until the end of the next round"
+            "  * Damage: 3d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 11 or 12 - Deal 3x damage",
+            "  * The target has -1 AC until the end of the next round"
         ]
     },
     {
@@ -395,10 +395,10 @@
         ],
         "effects": [
             "* Attack",
-            "* Damage: 3d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 11 or 12 - Deal 2x damage",
-            "* This attack hits all enemies in the backline, ignoring positional disadvantage"
+            "  * Damage: 3d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 11 or 12 - Deal 2x damage",
+            "  * This attack hits all enemies in the backline, ignoring positional disadvantage"
         ]
     },
     {
@@ -412,11 +412,11 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 1d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Target loses 15 poise",
-            "* On Attack Roll of 11 - Target loses 10 poise",
-            "* On Attack Roll of 10 - Target loses 5 poise"
+            "  * Damage: 1d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Target loses 15 poise",
+            "    * On Attack Roll of 11 - Target loses 10 poise",
+            "    * On Attack Roll of 10 - Target loses 5 poise"
         ]
     },
     {
@@ -430,10 +430,10 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* If the last attack you received was a critical strike, this attack becomes a critical strike if it hits",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 3x damage"
+            "  * Damage: 2d8",
+            "  * If the last attack you received was a critical strike, this attack becomes a critical strike if it hits",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Deal 3x damage"
         ]
     },
     {
@@ -447,8 +447,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 1d8",
-            "* If the target is mounted, deal an additional +2d8 damage and kill the target's mount"
+            "  * Damage: 1d8",
+            "  * If the target is mounted, deal an additional +2d8 damage and kill the target's mount"
         ]
     },
     {
@@ -475,10 +475,10 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 1d8",
-            "* If there is only one enemy present in combat, this attack deals an additional +2d8 damage and has the following:",
-            "* Critical Strike:",
-            "* On Attack Roll of 10, 11, or 12 - Deal 3x damage"
+            "  * Damage: 1d8",
+            "  * If there is only one enemy present in combat, this attack deals an additional +2d8 damage and has the following:",
+            "    * Critical Strike:",
+            "      * On Attack Roll of 10, 11, or 12 - Deal 3x damage"
         ]
     },
     {
@@ -505,8 +505,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 3d8",
-            "* If the target used a move or spell that granted benefits to another target, this attack hits both of them"
+            "  * Damage: 3d8",
+            "  * If the target used a move or spell that granted benefits to another target, this attack hits both of them"
         ]
     },
     {
@@ -520,8 +520,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 1d8",
-            "* This attack has +1 to hit and +2d8 damage if the target is wielding a polearm"
+            "  * Damage: 1d8",
+            "  * This attack has +1 to hit and +2d8 damage if the target is wielding a polearm"
         ]
     },
     {
@@ -537,8 +537,8 @@
         ],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* If the target attempts to maneuver this round, they fail and lose 20 poise"
+            "  * Damage: 2d8",
+            "  * If the target attempts to maneuver this round, they fail and lose 20 poise"
         ]
     },
     {
@@ -552,12 +552,12 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 3x damage",
-            "* On Attack Roll of 11 - Deal 2x damage",
-            "* On Attack Roll of 10 - Deal +1d8 damage",
-            "* This attack deals half damage to all other enemies in the target's line. If this attack critically strikes, it deals full damage to all other enemies in the target's line instead."
+            "  * Damage: 2d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Deal 3x damage",
+            "    * On Attack Roll of 11 - Deal 2x damage",
+            "    * On Attack Roll of 10 - Deal +1d8 damage",
+            "  * This attack deals half damage to all other enemies in the target's line. If this attack critically strikes, it deals full damage to all other enemies in the target's line instead."
         ]
     },
     {
@@ -571,10 +571,10 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 1d8",
-            "* If the target executed a non-attack move this round, this attack deals +2d8 damage and has the following:",
-            "* Critical Strike:",
-            "* On Attack Roll of 10, 11, or 12 - Deal 2x damage"
+            "  * Damage: 1d8",
+            "  * If the target executed a non-attack move this round, this attack deals +2d8 damage and has the following:",
+            "    * Critical Strike:",
+            "      * On Attack Roll of 10, 11, or 12 - Deal 2x damage"
         ]
     },
     {
@@ -588,9 +588,9 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 11 or 12 - You heal for 1d8 health"
+            "  * Damage: 2d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 11 or 12 - You heal for 1d8 health"
         ]
     },
     {
@@ -607,8 +607,8 @@
         ],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* The target is pulled 1 line forward"
+            "  * Damage: 2d8",
+            "  * The target is pulled 1 line forward"
         ]
     },
     {
@@ -622,8 +622,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 2d8",
-            "* The target cannot benefit from healing until the end of the next round"
+            "  * Damage: 2d8",
+            "  * The target cannot benefit from healing until the end of the next round"
         ]
     },
     {
@@ -637,10 +637,10 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* While executing this move, you may spend additional poise. For every 5 poise you spend this way, this attack's critical strike range increases by one value",
-            "* Damage: 2d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 3x damage"
+            "  * While executing this move, you may spend additional poise. For every 5 poise you spend this way, this attack's critical strike range increases by one value",
+            "  * Damage: 2d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Deal 3x damage"
         ]
     },
     {
@@ -656,12 +656,12 @@
         ],
         "effects": [
             "* Choose a target. Until you fall below 50 poise, you have the following:",
-            "* You have +1D damage on the target",
-            "* You have -1D damage on other enemies",
-            "* The target has +1D damage on you",
-            "* The target has -1D damage on other allies",
-            "* The target may not swap weapons or willingly Maneuver",
-            "* You may not swap weapons or willingly Maneuver"
+            "  * You have +1D damage on the target",
+            "  * You have -1D damage on other enemies",
+            "  * The target has +1D damage on you",
+            "  * The target has -1D damage on other allies",
+            "  * The target may not swap weapons or willingly Maneuver",
+            "  * You may not swap weapons or willingly Maneuver"
         ]
     },
     {
@@ -677,12 +677,12 @@
         ],
         "effects": [
             "* Attack",
-            "* This attack hits all enemies in the frontline",
-            "* Damage: 2d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 3x damage",
-            "* On Attack Roll of 11 - Deal 2x damage",
-            "* All enemies who take damage from this attack are pushed backward 1 line"
+            "  * This attack hits all enemies in the frontline",
+            "  * Damage: 2d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Deal 3x damage",
+            "    * On Attack Roll of 11 - Deal 2x damage",
+            "  * All enemies who take damage from this attack are pushed backward 1 line"
         ]
     },
     {
@@ -735,9 +735,9 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* This attack hits all enemies in the frontline",
-            "* Damage: 1d8",
-            "* All targets lose 5 poise"
+            "  * This attack hits all enemies in the frontline",
+            "  * Damage: 1d8",
+            "  * All targets lose 5 poise"
         ]
     },
     {
@@ -751,12 +751,12 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* This attack ignores positional advantage and disadvantage",
-            "* Damage: 3d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Deal 3x damage",
-            "* On Attack Roll of 11 - Deal 2x damage",
-            "* Until the next time you maneuver, you have -1D damage"
+            "  * This attack ignores positional advantage and disadvantage",
+            "  * Damage: 3d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Deal 3x damage",
+            "    * On Attack Roll of 11 - Deal 2x damage",
+            "  * Until the next time you maneuver, you have -1D damage"
         ]
     },
     {
@@ -770,8 +770,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 1d8",
-            "* This attack has +1 to hit and +2d8 damage if the target cast a spell this round"
+            "  * Damage: 1d8",
+            "  * This attack has +1 to hit and +2d8 damage if the target cast a spell this round"
         ]
     },
     {
@@ -785,8 +785,8 @@
         "additional_requirements": [],
         "effects": [
             "* Attack",
-            "* Damage: 1d8",
-            "* Until the end of the next round, the target takes 1d8 damage at the end of each round."
+            "  * Damage: 1d8",
+            "  * Until the end of the next round, the target takes 1d8 damage at the end of each round."
         ]
     },
     {
@@ -802,13 +802,13 @@
         ],
         "effects": [
             "* Attack",
-            "* Damage: 4d8",
-            "* Critical Strike:",
-            "* On Attack Roll of 12 - Instant Kill",
-            "* On Attack Roll of 11 - Deal 3x damage",
-            "* On Attack Roll of 10 - Deal 2x damage",
-            "* On Attack Roll of 9 - Deal +1d8 damage",
-            "* Your next attack gains two levels of advantage and hits all enemies in combat"
+            "  * Damage: 4d8",
+            "  * Critical Strike:",
+            "    * On Attack Roll of 12 - Instant Kill",
+            "    * On Attack Roll of 11 - Deal 3x damage",
+            "    * On Attack Roll of 10 - Deal 2x damage",
+            "    * On Attack Roll of 9 - Deal +1d8 damage",
+            "  * Your next attack gains two levels of advantage and hits all enemies in combat"
         ]
     }
 ]

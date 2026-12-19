@@ -122,7 +122,7 @@ function buildMoves(): FoundryDoc[] {
 /* -------------------------------------------- */
 
 function extractParagraphs(html: string): string[] {
-    const matches = [...html.matchAll(/<p>([\s\S]*?)<\/p>/gi)];
+    const matches = [...html.matchAll(/<(?:p|h[34]|li)>([\s\S]*?)<\/(?:p|h[34]|li)>/gi)];
     return matches.map((m) => m[1].replace(/&nbsp;/g, " ").replace(/<[^>]+>/g, "").trim()).filter(Boolean);
 }
 
