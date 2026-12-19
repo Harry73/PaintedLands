@@ -22,6 +22,13 @@ import { applyHitToActor } from "../effects/apply.ts";
 import { clampPoise, roundEndPoiseGain } from "../rules/dice.ts";
 import { applyTokenDelta } from "../rules/tokens.ts";
 import { requestFinishRound } from "../socket.ts";
+import {
+    getOwnSubmittedPlan,
+    gmPurgeCombatPlans,
+    gmRevealRound,
+    openCombatantPlanDialog,
+    readyListOf,
+} from "../apps/blind-planning.ts";
 import { deleteExisting } from "./delete-existing.ts";
 
 export type CombatPhase = "idle" | "planning" | "turns" | "between";
@@ -383,7 +390,6 @@ export class PaintedLandsCombat extends Combat {
                 seen.add(actor.id);
                 await cleanupCombatEndForActor(actor);
             }
-            const { gmPurgeCombatPlans } = await import("../apps/blind-planning.ts");
             await gmPurgeCombatPlans(this.id!);
         })();
     }
@@ -440,22 +446,33 @@ export function registerCombatHooks(): void {
         const combat = app?.viewed as PaintedLandsCombat | null;
         if (!combat) return;
 
+        const readyList = readyListOf(combat);
+        const readyIds = new Set(readyList.map((r) => r.combatantId));
+        const readyCount = readyIds.size;
+        const isGM = Boolean(game.user?.isGM);
+        const phase = combat.phase;
+
+        // 1. Header phase & GM controls bar (Sync / Reveal & Start / Open Round N+1 Planning)
         const bar = document.createElement("div");
         bar.className = "pl-tracker-bar";
+        let showBar = false;
 
-        if (combat.phase === "between") {
+        if (phase === "between") {
+            showBar = true;
             const badge = document.createElement("span");
             badge.className = "pl-badge";
             badge.textContent = `After Round ${combat.round}`;
             bar.appendChild(badge);
 
-            if (game.user?.isGM) {
+            if (isGM) {
                 const nextBtn = document.createElement("button");
                 nextBtn.type = "button";
                 nextBtn.className = "pl-open-next-round pl-btn-use";
-                nextBtn.title = `Sync initiatives from current Poise and open Round ${combat.round + 1} for planning`;
+                nextBtn.dataset.plAction = "openNextRound";
+                nextBtn.title = `Re-roll initiatives from current Poise and open Round ${combat.round + 1} for planning`;
                 nextBtn.innerHTML = `<i class="fa-solid fa-play"></i> Open Round ${combat.round + 1} Planning`;
-                nextBtn.addEventListener("click", () => {
+                nextBtn.addEventListener("click", (ev) => {
+                    ev.preventDefault();
                     void combat.nextRound();
                 });
                 bar.appendChild(nextBtn);
@@ -465,27 +482,114 @@ export function registerCombatHooks(): void {
                 wait.textContent = "Between rounds…";
                 bar.appendChild(wait);
             }
-        } else {
-            if (combat.phase === "planning") {
-                const flags = (combat.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
-                const readyCount = Array.isArray(flags?.readyList) ? flags.readyList.length : 0;
-                const badge = document.createElement("span");
-                badge.className = "pl-badge pl-badge-warn";
-                badge.textContent = `Planning · ${readyCount}/${combat.combatants.size} Ready`;
-                bar.appendChild(badge);
-            }
+        } else if (phase === "planning" || phase === "idle") {
+            showBar = true;
+            const badge = document.createElement("span");
+            badge.className = "pl-badge pl-badge-warn";
+            badge.textContent = `${phase === "idle" ? "Pre-Combat" : "Planning"} · ${readyCount}/${combat.combatants.size}`;
+            bar.appendChild(badge);
 
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "pl-open-planning";
-            btn.title = "Open Blind Round Planning";
-            btn.innerHTML = `<i class="fa-solid fa-eye-slash"></i> Plan Round`;
-            btn.addEventListener("click", () => {
-                void import("../apps/blind-planning.ts").then(({ openBlindPlanning }) => openBlindPlanning());
+            if (isGM) {
+                const actions = document.createElement("div");
+                actions.className = "pl-tracker-actions";
+
+                const syncBtn = document.createElement("button");
+                syncBtn.type = "button";
+                syncBtn.className = "pl-tracker-btn";
+                syncBtn.dataset.plAction = "syncPoise";
+                syncBtn.title = "Sync turn order to current Poise";
+                syncBtn.innerHTML = `<i class="fa-solid fa-arrow-down-9-1"></i> Sync`;
+                syncBtn.addEventListener("click", (ev) => {
+                    ev.preventDefault();
+                    void combat.syncPoiseInitiatives();
+                });
+                actions.appendChild(syncBtn);
+
+                const revealBtn = document.createElement("button");
+                revealBtn.type = "button";
+                revealBtn.className = "pl-tracker-btn pl-btn-use";
+                revealBtn.dataset.plAction = "revealRound";
+                revealBtn.disabled = readyCount === 0;
+                revealBtn.title = "Reveal all queued actions sorted by Poise and begin turn order";
+                revealBtn.innerHTML = `<i class="fa-solid fa-eye"></i> Reveal &amp; Start`;
+                revealBtn.addEventListener("click", (ev) => {
+                    ev.preventDefault();
+                    void gmRevealRound(combat);
+                });
+                actions.appendChild(revealBtn);
+
+                bar.appendChild(actions);
+            }
+        } else if (phase === "turns" && isGM && readyCount > 0) {
+            showBar = true;
+            const badge = document.createElement("span");
+            badge.className = "pl-badge";
+            badge.textContent = `${readyCount} Queued`;
+            bar.appendChild(badge);
+
+            const revealBtn = document.createElement("button");
+            revealBtn.type = "button";
+            revealBtn.className = "pl-tracker-btn pl-btn-use";
+            revealBtn.dataset.plAction = "revealRound";
+            revealBtn.title = "Reveal queued actions without changing the current turn";
+            revealBtn.innerHTML = `<i class="fa-solid fa-eye"></i> Reveal`;
+            revealBtn.addEventListener("click", (ev) => {
+                ev.preventDefault();
+                void gmRevealRound(combat);
             });
-            bar.appendChild(btn);
+            bar.appendChild(revealBtn);
         }
 
-        header.appendChild(bar);
+        if (showBar) header.appendChild(bar);
+
+        // 2. Per-combatant Plan / Ready controls directly on each tracker row during Planning / Pre-Combat
+        const showRowPlan = phase === "planning" || phase === "idle";
+        const round = combat.round || 1;
+        for (const li of root.querySelectorAll<HTMLElement>("li.combatant[data-combatant-id]")) {
+            li.querySelectorAll(".pl-plan-btn, .pl-ready-pip").forEach((el) => el.remove());
+            if (!showRowPlan) continue;
+
+            const cid = li.dataset.combatantId;
+            if (!cid) continue;
+            const combatant = combat.combatants.get(cid) as Combatant.Implementation | undefined;
+            if (!combatant) continue;
+            const controls = li.querySelector<HTMLElement>(".combatant-controls");
+            if (!controls) continue;
+
+            const isReady = readyIds.has(cid);
+            const canPlan = Boolean(isGM || combatant.actor?.isOwner);
+
+            if (canPlan) {
+                const ownText = isReady ? getOwnSubmittedPlan(combat.id!, round, cid) : "";
+                const planBtn = document.createElement("button");
+                planBtn.type = "button";
+                planBtn.className = isReady ? "pl-plan-btn is-ready" : "pl-plan-btn";
+                planBtn.dataset.plAction = "planCombatant";
+                planBtn.dataset.combatantId = cid;
+                planBtn.title = isReady
+                    ? ownText
+                        ? `Ready: ${ownText} (click to edit or clear)`
+                        : "Ready (click to edit or clear)"
+                    : `Plan ${combatant.name}'s secret action for Round ${round}`;
+                planBtn.innerHTML = isReady
+                    ? `<i class="fa-solid fa-check"></i> Ready`
+                    : `<i class="fa-solid fa-eye-slash"></i> Plan`;
+                const stop = (ev: Event) => ev.stopPropagation();
+                planBtn.addEventListener("pointerdown", stop);
+                planBtn.addEventListener("dblclick", stop);
+                planBtn.addEventListener("click", (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    void openCombatantPlanDialog(combat, combatant);
+                });
+                controls.prepend(planBtn);
+            } else if (isReady) {
+                const pip = document.createElement("span");
+                pip.className = "pl-ready-pip";
+                pip.title = `${combatant.name} is Ready`;
+                pip.innerHTML = `<i class="fa-solid fa-check"></i>`;
+                controls.prepend(pip);
+            }
+        }
     });
 }

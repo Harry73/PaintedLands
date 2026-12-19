@@ -340,27 +340,31 @@ test("combat lifecycle: Planning phase before turns, Bleed timing, Poise reversa
         await new Promise((r) => setTimeout(r, 150));
         equal(fx.hero.system.health.value, 40, "Bleed must NOT tick during Planning Phase");
 
-        // Blind planning: lock in both, then Reveal & Start Round -> posts actions AND begins turn 0 (Hero)!
-        game.paintedLands.openPlanning();
+        // Blind planning right in the Combat Tracker: click per-combatant Plan buttons, then Reveal & Start!
+        await ui.combat.render({ force: true });
         await until(
             () =>
-                document.querySelector(`#painted-lands-blind-planning [data-combatant-id="${cHero.id}"]`) &&
-                document.querySelector(`#painted-lands-blind-planning [data-combatant-id="${cEnemy.id}"]`),
+                document.querySelector(`#combat [data-pl-action="planCombatant"][data-combatant-id="${cHero.id}"]`) &&
+                document.querySelector(`#combat [data-pl-action="planCombatant"][data-combatant-id="${cEnemy.id}"]`),
         );
         let expectedReady = 0;
         for (const [cid, text] of [
             [cHero.id, "Straight Slash on Bandit"],
             [cEnemy.id, "Quick Slash on Hero"],
         ]) {
-            const row = await until(() => document.querySelector(`#painted-lands-blind-planning [data-combatant-id="${cid}"]`));
-            row.querySelector('input[name="customAction"]').value = text;
-            row.querySelector('[data-action="lockIn"]').click();
+            const planBtn = await until(() =>
+                document.querySelector(`#combat [data-pl-action="planCombatant"][data-combatant-id="${cid}"]`),
+            );
+            planBtn.click();
+            const dlg = await until(() => document.querySelector(`#painted-lands-plan-${cid}`));
+            dlg.querySelector('input[name="customAction"]').value = text;
+            dlg.querySelector('button[data-action="lockIn"]').click();
             expectedReady++;
             await until(() => (combat.flags["painted-lands"]?.readyList?.length ?? 0) === expectedReady);
         }
 
         const revealBtn = await until(() => {
-            const b = document.querySelector('#painted-lands-blind-planning [data-action="revealRound"]');
+            const b = document.querySelector('#combat [data-pl-action="revealRound"]');
             return b && !b.disabled ? b : null;
         });
         const beforeReveal = game.messages.size;
@@ -390,9 +394,9 @@ test("combat lifecycle: Planning phase before turns, Bleed timing, Poise reversa
         // Initiatives are NOT re-rolled yet while Between Rounds
         equal(cHero.initiative, 60, "initiatives not re-rolled until GM opens Round 2 Planning");
 
-        // GM adjusts Hero's Poise down to 30 while Between Rounds, then explicitly clicks Open Round 2 Planning!
+        // GM adjusts Hero's Poise down to 30 while Between Rounds, then explicitly clicks Open Round 2 Planning in the tracker!
         await fx.hero.update({ "system.poise.value": 30 });
-        const openNextBtn = await until(() => document.querySelector('#painted-lands-blind-planning [data-action="openNextRound"]'));
+        const openNextBtn = await until(() => document.querySelector('#combat [data-pl-action="openNextRound"]'));
         openNextBtn.click();
         await until(() => combat.round === 2 && combat.phase === "planning" && cHero.initiative === 30 && cEnemy.initiative === 50);
         equal(combat.turn, null, "Round 2 starts in Planning Phase (nobody's turn yet)");

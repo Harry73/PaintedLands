@@ -1,5 +1,5 @@
 /**
- * Blind Round Planning window — modernizes Roll20's `!pl combat` / `!pl execute` workflow for Foundry v14.
+ * Blind Round Planning — secret per-combatant action selection integrated directly into the Combat Tracker.
  *
  * Privacy model:
  * - Publicly, `combat.flags["painted-lands"].readyList` holds only `{ combatantId, name, poise }[]` so everyone
@@ -16,8 +16,6 @@ import type { CharacterModel } from "../data/actor.ts";
 import type { MoveModel, SpellModel } from "../data/item.ts";
 import type { PaintedLandsCombat } from "../documents/combat.ts";
 import { requestPlanClear, requestPlanSubmit, type PlanClearPayload, type PlanSubmitPayload } from "../socket.ts";
-
-const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 const SETTING_KEY = "secretPlans";
 
@@ -65,10 +63,21 @@ async function writeGmPlans(plans: StoredSecretPlan[]): Promise<void> {
     await game.settings?.set(SYSTEM_ID as never, SETTING_KEY as never, plans as never);
 }
 
-function readyListOf(combat: Combat): ReadyEntry[] {
+export function readyListOf(combat: Combat): ReadyEntry[] {
     const flags = (combat.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
     const list = flags?.readyList;
     return Array.isArray(list) ? (list as ReadyEntry[]) : [];
+}
+
+/** Return the current user's own (or GM's) locked-in action text for a combatant in the given round, if any. */
+export function getOwnSubmittedPlan(combatId: string, round: number, combatantId: string): string {
+    if (game.user?.isGM) {
+        const hit = readGmPlans().find(
+            (p) => p.combatId === combatId && p.round === round && p.combatantId === combatantId,
+        );
+        if (hit) return hit.actionText;
+    }
+    return localSubmitted.get(localKey(combatId, round, combatantId)) ?? "";
 }
 
 /** Serialize ALL GM-side plan mutations (record, clear, reveal, purge) so concurrent lock-ins and reveals never race. */
@@ -216,244 +225,166 @@ export function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.I
 }
 
 /* -------------------------------------------- */
-/*  ApplicationV2 Window                        */
+/*  Per-Combatant Plan Popup Dialog             */
 /* -------------------------------------------- */
 
-type ActionHandler = (this: BlindPlanningApp, event: PointerEvent, target: HTMLElement) => void | Promise<void>;
-
-function activeCombat(): PaintedLandsCombat | null {
-    return (game.combat ?? game.combats?.contents[0] ?? null) as PaintedLandsCombat | null;
-}
-
-export class BlindPlanningApp extends HandlebarsApplicationMixin(ApplicationV2) {
-    static override DEFAULT_OPTIONS = {
-        id: "painted-lands-blind-planning",
-        classes: [SYSTEM_ID, "blind-planning"],
-        position: { width: 620, height: 520 },
-        window: { title: "Blind Round Planning", resizable: true },
-        actions: {
-            lockIn: BlindPlanningApp.#onLockIn as ActionHandler,
-            clearPlan: BlindPlanningApp.#onClearPlan as ActionHandler,
-            revealRound: BlindPlanningApp.#onRevealRound as ActionHandler,
-            syncPoise: BlindPlanningApp.#onSyncPoise as ActionHandler,
-            openNextRound: BlindPlanningApp.#onOpenNextRound as ActionHandler,
-        },
-    };
-
-    static override PARTS = {
-        main: { template: `systems/${SYSTEM_ID}/templates/apps/blind-planning.hbs`, scrollable: [""] },
-    };
-
-    refresh = foundry.utils.debounce(() => {
-        if (this.rendered) void this.render();
-    }, 100);
-
-    protected override async _prepareContext(options: never): Promise<never> {
-        const context = (await super._prepareContext(options)) as unknown as Record<string, unknown>;
-        const combat = activeCombat();
-        if (!combat) {
-            return { ...context, hasCombat: false, isGM: Boolean(game.user?.isGM) } as never;
-        }
-
-        const round = combat.round || 1;
-        const readyMap = new Map(readyListOf(combat).map((r) => [r.combatantId, r]));
-        const gmPlans = new Map(
-            readGmPlans()
-                .filter((p) => p.combatId === combat.id && p.round === round)
-                .map((p) => [p.combatantId, p]),
-        );
-
-        const rows = [...combat.combatants]
-            .map((c) => {
-                const actor = c.actor as Actor.Implementation | null;
-                const sys = actor?.system as unknown as CharacterModel | undefined;
-                const poise = sys?.poise.value ?? 0;
-                const isOwner = Boolean(actor?.isOwner || game.user?.isGM);
-                const ready = readyMap.has(c.id!);
-
-                const choices: { value: string; label: string }[] = [];
-                if (isOwner && actor) {
-                    const moves = [...actor.items]
-                        .filter((i) => i.type === "move")
-                        .sort((a, b) => (a.system as unknown as MoveModel).order - (b.system as unknown as MoveModel).order);
-                    for (const m of moves) {
-                        const ms = m.system as unknown as MoveModel;
-                        const reqNote = ms.poiseRequirement > poise ? ` [needs ${ms.poiseRequirement}]` : "";
-                        choices.push({
-                            value: m.name ?? "Move",
-                            label: `${m.name} (${ms.poiseCostLabel} Poise)${reqNote}`,
-                        });
-                    }
-                    const spells = [...actor.items].filter((i) => i.type === "spell");
-                    for (const sp of spells) {
-                        const ss = sp.system as unknown as SpellModel;
-                        if (ss.school === "spiritwresting") {
-                            choices.push({
-                                value: `Cast ${sp.name}`,
-                                label: `Spell: ${sp.name}${ss.charged ? " (Charged)" : " (Uncharged)"}`,
-                            });
-                        }
-                    }
-                    for (const ba of BASIC_ACTIONS) {
-                        choices.push({ value: ba.name, label: `Action: ${ba.name}` });
-                    }
-                }
-
-                const ownPlan = ready
-                    ? (gmPlans.get(c.id!)?.actionText ?? localSubmitted.get(localKey(combat.id!, round, c.id!)) ?? "")
-                    : "";
-                const matchesPreset = Boolean(ownPlan && choices.some((ch) => ch.value === ownPlan));
-
-                return {
-                    combatantId: c.id!,
-                    actorUuid: actor?.uuid ?? "",
-                    name: c.name ?? actor?.name ?? "Combatant",
-                    poise,
-                    ready,
-                    isOwner,
-                    choices,
-                    selectedPreset: matchesPreset ? ownPlan : "",
-                    customText: matchesPreset ? "" : ownPlan,
-                };
-            })
-            .sort((a, b) => b.poise - a.poise);
-
-        const isBetween = combat.phase === "between";
-        const isPlanning = combat.phase === "planning" || combat.phase === "idle";
-        const midRound = combat.phase === "turns";
-
-        return {
-            ...context,
-            hasCombat: true,
-            combatId: combat.id,
-            round,
-            nextRound: round + 1,
-            started: combat.started,
-            isBetween,
-            isPlanning,
-            midRound,
-            isGM: Boolean(game.user?.isGM),
-            readyCount: readyMap.size,
-            totalCount: rows.length,
-            rows,
-        } as never;
+function buildChoicesForActor(actor: Actor.Implementation, poise: number): { value: string; label: string }[] {
+    const choices: { value: string; label: string }[] = [];
+    const moves = [...actor.items]
+        .filter((i) => i.type === "move")
+        .sort((a, b) => (a.system as unknown as MoveModel).order - (b.system as unknown as MoveModel).order);
+    for (const m of moves) {
+        const ms = m.system as unknown as MoveModel;
+        const reqNote = ms.poiseRequirement > poise ? ` [needs ${ms.poiseRequirement}]` : "";
+        choices.push({
+            value: m.name ?? "Move",
+            label: `${m.name} (${ms.poiseCostLabel} Poise)${reqNote}`,
+        });
     }
-
-    protected override async _onRender(context: never, options: never): Promise<void> {
-        await super._onRender(context, options);
-        // Picking a preset from the dropdown clears customAction so the dropdown choice isn't silently overridden by old custom text.
-        for (const select of this.element.querySelectorAll<HTMLSelectElement>('select[name="presetAction"]')) {
-            select.addEventListener("change", () => {
-                if (!select.value) return;
-                const custom = select.closest(".pl-planning-row")?.querySelector<HTMLInputElement>('input[name="customAction"]');
-                if (custom) custom.value = "";
+    const spells = [...actor.items].filter((i) => i.type === "spell");
+    for (const sp of spells) {
+        const ss = sp.system as unknown as SpellModel;
+        if (ss.school === "spiritwresting") {
+            choices.push({
+                value: `Cast ${sp.name}`,
+                label: `Spell: ${sp.name}${ss.charged ? " (Charged)" : " (Uncharged)"}`,
             });
         }
     }
+    for (const ba of BASIC_ACTIONS) {
+        choices.push({ value: ba.name, label: `Action: ${ba.name}` });
+    }
+    return choices;
+}
 
-    static async #onLockIn(this: BlindPlanningApp, _event: PointerEvent, target: HTMLElement): Promise<void> {
-        const combat = activeCombat();
-        if (!combat) return;
-        if (combat.phase === "between") {
-            ui.notifications?.warn(`Round ${combat.round} has ended — wait for the GM to open Round ${combat.round + 1} planning.`);
-            return;
-        }
-        const row = target.closest<HTMLElement>("[data-combatant-id]");
-        const combatantId = row?.dataset.combatantId;
-        if (!combatantId) return;
-        const combatant = combat.combatants.get(combatantId);
-        const actor = combatant?.actor as Actor.Implementation | null;
-        if (!combatant || !actor) return;
-
-        const select = row.querySelector<HTMLSelectElement>('select[name="presetAction"]');
-        const custom = row.querySelector<HTMLInputElement>('input[name="customAction"]');
-        const actionText = (custom?.value.trim() || select?.value.trim() || "").trim();
-        if (!actionText) {
-            ui.notifications?.warn("Choose a Move/Action or type a custom action first.");
-            return;
-        }
-
-        const round = combat.round || 1;
-        const sys = actor.system as unknown as CharacterModel;
-        localSubmitted.set(localKey(combat.id!, round, combatantId), actionText);
-        await requestPlanSubmit({
-            combatId: combat.id!,
-            round,
-            combatantId,
-            actorUuid: actor.uuid ?? "",
-            name: combatant.name ?? actor.name ?? "Combatant",
-            poise: sys.poise.value,
-            actionText,
-        });
-        this.refresh();
+/** Open a focused popup dialog for one combatant to secretly pick and lock in their action for the current round. */
+export async function openCombatantPlanDialog(
+    combat: PaintedLandsCombat,
+    combatant: Combatant.Implementation,
+): Promise<void> {
+    if (combat.phase === "between") {
+        ui.notifications?.warn(`Round ${combat.round} has ended — wait for the GM to open Round ${combat.round + 1} planning.`);
+        return;
+    }
+    const actor = combatant.actor as Actor.Implementation | null;
+    if (!actor) return;
+    if (!actor.isOwner && !game.user?.isGM) {
+        ui.notifications?.warn(`Only ${combatant.name}'s owner or the GM can plan their action.`);
+        return;
     }
 
-    static async #onClearPlan(this: BlindPlanningApp, _event: PointerEvent, target: HTMLElement): Promise<void> {
-        const combat = activeCombat();
-        if (!combat) return;
-        const combatantId = target.closest<HTMLElement>("[data-combatant-id]")?.dataset.combatantId;
-        if (!combatantId) return;
-        const round = combat.round || 1;
-        localSubmitted.delete(localKey(combat.id!, round, combatantId));
+    const round = combat.round || 1;
+    const sys = actor.system as unknown as CharacterModel;
+    const poise = sys.poise.value;
+    const isReady = readyListOf(combat).some((r) => r.combatantId === combatant.id);
+    const choices = buildChoicesForActor(actor, poise);
+
+    const existing = isReady ? getOwnSubmittedPlan(combat.id!, round, combatant.id!) : "";
+    let selectedPreset = "";
+    let customText = existing;
+    if (existing) {
+        const exact = choices.find((c) => c.value === existing);
+        if (exact) {
+            selectedPreset = exact.value;
+            customText = "";
+        } else {
+            const prefixed = choices.find((c) => existing.startsWith(`${c.value} — `));
+            if (prefixed) {
+                selectedPreset = prefixed.value;
+                customText = existing.slice(prefixed.value.length + 3);
+            }
+        }
+    }
+
+    const optionsHtml = choices
+        .map(
+            (ch) =>
+                `<option value="${esc(ch.value)}"${ch.value === selectedPreset ? " selected" : ""}>${esc(ch.label)}</option>`,
+        )
+        .join("");
+
+    const content = `
+        <div class="pl-dialog pl-plan-dialog" data-combatant-id="${esc(combatant.id!)}">
+            <p class="pl-dialog-hint">
+                Secretly choose <strong>${esc(combatant.name)}</strong>'s action for Round ${round} (Poise <strong>${poise}</strong>).
+                Other players will only see that you are Ready until the GM reveals the round.
+            </p>
+            <div class="form-group">
+                <label>Move / Action</label>
+                <select name="presetAction">
+                    <option value="">— Pick Move / Action —</option>
+                    ${optionsHtml}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Target / Notes (or Custom Action)</label>
+                <input type="text" name="customAction" value="${esc(customText)}" placeholder="e.g. Bandit 2, or type a custom action..." />
+            </div>
+        </div>
+    `;
+
+    const buttons: Record<string, unknown>[] = [
+        {
+            action: "lockIn",
+            label: isReady ? "Update Plan" : "Lock In",
+            icon: "fa-solid fa-check",
+            default: true,
+            callback: (_ev: Event, button: HTMLButtonElement) => {
+                const form = button.form;
+                const preset = ((form?.elements.namedItem("presetAction") as HTMLSelectElement | null)?.value ?? "").trim();
+                const custom = ((form?.elements.namedItem("customAction") as HTMLInputElement | null)?.value ?? "").trim();
+                return { action: "lockIn" as const, preset, custom };
+            },
+        },
+    ];
+    if (isReady) {
+        buttons.push({
+            action: "clear",
+            label: "Unready",
+            icon: "fa-solid fa-xmark",
+            callback: () => ({ action: "clear" as const }),
+        });
+    }
+    buttons.push({ action: "cancel", label: "Cancel" });
+
+    const result = (await foundry.applications.api.DialogV2.wait({
+        id: `painted-lands-plan-${combatant.id}`,
+        window: { title: `Plan Round ${round} — ${combatant.name}` },
+        content,
+        buttons,
+        rejectClose: false,
+    } as never)) as unknown as { action: "lockIn"; preset: string; custom: string } | { action: "clear" } | string | null;
+
+    if (!result || typeof result === "string") return;
+
+    if (result.action === "clear") {
+        localSubmitted.delete(localKey(combat.id!, round, combatant.id!));
         await requestPlanClear({
             combatId: combat.id!,
             round,
-            combatantId,
+            combatantId: combatant.id!,
         });
-        this.refresh();
+        return;
     }
 
-    static async #onRevealRound(this: BlindPlanningApp): Promise<void> {
-        const combat = activeCombat();
-        if (!combat) return;
-        await gmRevealRound(combat);
-        this.refresh();
+    const actionText =
+        result.preset && result.custom
+            ? `${result.preset} — ${result.custom}`
+            : result.preset || result.custom;
+
+    if (!actionText) {
+        ui.notifications?.warn("Choose a Move/Action or type a custom action first.");
+        return;
     }
 
-    static async #onSyncPoise(this: BlindPlanningApp): Promise<void> {
-        const combat = activeCombat();
-        if (!combat) return;
-        if (combat.phase === "turns") {
-            ui.notifications?.warn("Turn order is fixed for the round once turns have begun.");
-            return;
-        }
-        await combat.syncPoiseInitiatives();
-        this.refresh();
-    }
-
-    static async #onOpenNextRound(this: BlindPlanningApp): Promise<void> {
-        const combat = activeCombat();
-        if (!combat || !game.user?.isGM) return;
-        await combat.nextRound();
-        this.refresh();
-    }
-
-    registerHooks(): void {
-        const refresh = () => this.refresh();
-        for (const hook of ["updateCombat", "deleteCombat", "createCombatant", "updateCombatant", "deleteCombatant"]) {
-            Hooks.on(hook as never, refresh as never);
-        }
-        // Only refresh on actor updates that actually touch Poise of a combatant in the active combat,
-        // avoiding wiping half-typed drafts when unrelated actors change.
-        Hooks.on("updateActor" as never, ((actor: Actor.Implementation, changed: Record<string, unknown>) => {
-            const combat = activeCombat();
-            if (!combat || !this.rendered) return;
-            if (!combat.combatants.some((c) => c.actor?.id === actor.id)) return;
-            if (foundry.utils.hasProperty(changed, "system.poise")) this.refresh();
-        }) as never);
-    }
-}
-
-let singleton: BlindPlanningApp | null = null;
-
-export function getBlindPlanningApp(): BlindPlanningApp {
-    if (!singleton) {
-        singleton = new BlindPlanningApp();
-        singleton.registerHooks();
-    }
-    return singleton;
-}
-
-export function openBlindPlanning(): void {
-    void getBlindPlanningApp().render({ force: true });
+    localSubmitted.set(localKey(combat.id!, round, combatant.id!), actionText);
+    await requestPlanSubmit({
+        combatId: combat.id!,
+        round,
+        combatantId: combatant.id!,
+        actorUuid: actor.uuid ?? "",
+        name: combatant.name ?? actor.name ?? "Combatant",
+        poise: (actor.system as unknown as CharacterModel).poise.value,
+        actionText,
+    });
 }

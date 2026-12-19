@@ -1107,77 +1107,8 @@
 }
 
 /* -------------------------------------------- */
-/*  Blind Round Planning Window                 */
+/*  Combat Tracker Blind Planning Controls      */
 /* -------------------------------------------- */
-
-.pl-planning-body {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px 10px;
-}
-
-.pl-planning-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding-bottom: 6px;
-    border-bottom: 2px solid var(--pl-earth);
-}
-
-.pl-planning-status {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.pl-planning-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.pl-planning-row {
-    border: 1px solid var(--pl-border);
-    border-radius: 5px;
-    padding: 6px 8px;
-    background: var(--pl-surface);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.pl-planning-row.is-ready {
-    border-color: var(--pl-green-bright);
-}
-
-.pl-planning-top {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
-.pl-planning-name {
-    font-weight: 700;
-    flex: 1;
-}
-
-.pl-planning-controls {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-}
-
-.pl-planning-controls select {
-    flex: 1;
-    min-width: 160px;
-}
-
-.pl-planning-controls input[type="text"] {
-    flex: 1;
-    min-width: 150px;
-}
 
 .pl-tracker-bar {
     display: flex;
@@ -1185,14 +1116,67 @@
     justify-content: space-between;
     gap: 6px;
     padding: 4px 6px 2px;
+    flex-wrap: wrap;
 }
 
-.pl-open-planning,
-.pl-open-next-round {
-    font-size: 0.78rem;
-    padding: 2px 8px;
-    height: 24px;
+.pl-tracker-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     margin-left: auto;
+}
+
+.pl-tracker-btn,
+.pl-open-next-round {
+    font-size: 0.74rem;
+    padding: 0 7px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    line-height: 1;
+}
+
+.pl-open-next-round {
+    margin-left: auto;
+}
+
+.pl-plan-btn {
+    height: 18px;
+    padding: 0 6px;
+    font-size: 0.7rem;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    border-radius: 3px;
+    margin-right: 4px;
+    flex: 0 0 auto;
+    width: auto;
+}
+
+.pl-plan-btn.is-ready {
+    background: #215e2f;
+    border-color: #2e8442;
+    color: #fff;
+}
+
+.pl-plan-btn.is-ready:hover {
+    background: #2e8442;
+}
+
+.pl-ready-pip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #215e2f;
+    color: #fff;
+    font-size: 0.62rem;
+    margin-right: 4px;
+    flex: 0 0 auto;
 }
 
 /* -------------------------------------------- */

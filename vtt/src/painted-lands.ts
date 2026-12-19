@@ -3,7 +3,7 @@
  */
 import * as config from "./config.ts";
 import { STATUSES, SYSTEM_ID } from "./config.ts";
-import { openBlindPlanning, registerBlindPlanningSettings } from "./apps/blind-planning.ts";
+import { openCombatantPlanDialog, registerBlindPlanningSettings } from "./apps/blind-planning.ts";
 import { EffectsPanel } from "./apps/effects-panel.ts";
 import { registerChatListeners } from "./chat/card.ts";
 import { CharacterModel } from "./data/actor.ts";
@@ -21,7 +21,7 @@ Hooks.once("init", () => {
     (CONFIG as unknown as { PAINTED_LANDS: typeof config }).PAINTED_LANDS = config;
     (game as unknown as { paintedLands: Record<string, unknown> }).paintedLands = {
         config,
-        openPlanning: openBlindPlanning,
+        planCombatant: openCombatantPlanDialog,
     };
 
     registerBlindPlanningSettings();

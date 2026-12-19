@@ -19,7 +19,6 @@ import {
     type VagabondSkillKey,
     type WeaponSkillKey,
 } from "../config.ts";
-import { openBlindPlanning } from "../apps/blind-planning.ts";
 import type { CharacterModel } from "../data/actor.ts";
 import type { PaintedLandsEffectModel } from "../data/effect.ts";
 import type { EquipmentModel, MoveModel, SpellModel } from "../data/item.ts";
@@ -67,7 +66,6 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             adjustToken: PaintedLandsCharacterSheet.#onAdjustToken as ActionHandler,
             nudgePoise: PaintedLandsCharacterSheet.#onNudgePoise as ActionHandler,
             takeRest: PaintedLandsCharacterSheet.#onTakeRest as ActionHandler,
-            openPlanning: PaintedLandsCharacterSheet.#onOpenPlanning as ActionHandler,
             toggleEquipped: PaintedLandsCharacterSheet.#onToggleEquipped as ActionHandler,
             toggleMoveDetails: PaintedLandsCharacterSheet.#onToggleMoveDetails as ActionHandler,
             createItem: PaintedLandsCharacterSheet.#onCreateItem as ActionHandler,
@@ -382,10 +380,6 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
 
     static async #onTakeRest(this: PaintedLandsCharacterSheet): Promise<void> {
         await this.plActor.takeRest();
-    }
-
-    static #onOpenPlanning(this: PaintedLandsCharacterSheet): void {
-        openBlindPlanning();
     }
 
     static async #onToggleEquipped(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
