@@ -11,37 +11,57 @@
     </div>
   </div>
 
-  {{#each equipmentGroups as |group|}}
-  <div class="pl-slot-section">
-    <div class="pl-slot-head">
-      <h4>{{group.label}}</h4>
-      <button type="button" class="pl-icon-btn" data-action="createItem" data-type="equipment" data-slot="{{group.slot}}" title="Add {{group.label}} item">
-        <i class="fa-solid fa-plus"></i>
-      </button>
-    </div>
-    {{#if group.items.length}}
+  <table class="pl-table pl-equip-table">
+    <thead>
+      <tr>
+        <th class="pl-col-equipped">Equipped</th>
+        <th>Item</th>
+        <th>Details</th>
+        <th class="pl-col-qty">Qty</th>
+        <th class="pl-col-actions"></th>
+      </tr>
+    </thead>
+    {{#each equipmentGroups as |group|}}
+    <tbody data-slot="{{group.slot}}">
+      <tr class="pl-slot-row">
+        <th colspan="4">{{group.label}}</th>
+        <th class="pl-col-actions">
+          <button type="button" class="pl-icon-btn" data-action="createItem" data-type="equipment" data-slot="{{group.slot}}" title="Add {{group.label}} item">
+            <i class="fa-solid fa-plus"></i>
+          </button>
+        </th>
+      </tr>
       {{#each group.items as |it|}}
-      <div class="pl-equip-row" data-item-id="{{it.id}}">
-        {{#if group.equippable}}
-        <button type="button" class="pl-equip-toggle {{#if it.equipped}}is-equipped{{/if}}" data-action="toggleEquipped" title="{{#if it.equipped}}Equipped (click to unequip){{else}}Unequipped (click to equip){{/if}}">
-          {{#if it.equipped}}<i class="fa-solid fa-check"></i>{{/if}}
-        </button>
-        {{else}}
-        <span class="pl-equip-spacer"></span>
-        {{/if}}
-        <img class="pl-row-icon" src="{{it.img}}" alt="" />
-        <a class="pl-equip-name" data-action="editItem">{{it.name}}</a>
-        <span class="pl-equip-mods">{{it.mods}}</span>
-        {{#if (gt it.quantity 1)}}<span class="pl-badge">×{{it.quantity}}</span>{{/if}}
-        <div class="pl-row-actions">
+      <tr data-item-id="{{it.id}}">
+        <td class="pl-col-equipped">
+          {{#if ../equippable}}
+          <a class="pl-equip-check {{#if it.equipped}}is-equipped{{/if}}" data-action="toggleEquipped" title="{{#if it.equipped}}Equipped — click to unequip{{else}}Not equipped — click to equip{{/if}}">
+            <i class="{{#if it.equipped}}fa-solid fa-square-check{{else}}fa-regular fa-square{{/if}}"></i>
+          </a>
+          {{else}}
+          <span class="pl-muted">—</span>
+          {{/if}}
+        </td>
+        <td>
+          <span class="pl-equip-item-cell">
+            <img class="pl-row-icon" src="{{it.img}}" alt="" />
+            <a class="pl-equip-name" data-action="editItem">{{it.name}}</a>
+          </span>
+        </td>
+        <td class="pl-equip-mods">{{it.mods}}</td>
+        <td class="pl-col-qty">{{it.quantity}}</td>
+        <td class="pl-table-actions">
           <button type="button" class="pl-icon-btn" data-action="editItem" title="Edit"><i class="fa-solid fa-pen"></i></button>
           <button type="button" class="pl-icon-btn" data-action="deleteItem" title="Delete"><i class="fa-solid fa-trash"></i></button>
-        </div>
-      </div>
+        </td>
+      </tr>
+      {{else}}
+      <tr class="pl-slot-empty-row">
+        <td></td>
+        <td colspan="4" class="pl-slot-empty">Empty</td>
+      </tr>
       {{/each}}
-    {{else}}
-      <div class="pl-slot-empty">Empty</div>
-    {{/if}}
-  </div>
-  {{/each}}
+    </tbody>
+    {{/each}}
+  </table>
 </section>
