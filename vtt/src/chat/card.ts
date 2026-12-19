@@ -286,19 +286,23 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
             ui.notifications?.warn("Target or select at least one token to apply damage.");
             return;
         }
+        const mult = Number.parseFloat(button.dataset.mult ?? "1") || 1;
+        const multTag = mult === 0.5 ? " (½)" : mult === 2 ? " (2×)" : "";
+        const scaledDamage = Math.floor(dmg.totalDamage * mult);
+        const scaledNonCrit = Math.floor(dmg.nonCritDamage * mult);
         for (const target of targets) {
             await requestHit(target, {
-                sourceName: dmg.moveName,
-                damage: dmg.totalDamage,
+                sourceName: `${dmg.moveName}${multTag}`,
+                damage: scaledDamage,
                 nonlethal: dmg.nonlethal,
-                instantKill: dmg.instantKill,
+                instantKill: dmg.instantKill && mult === 1,
                 poiseDamage: dmg.poiseDamage,
                 bleedFormula: dmg.bleedFormula || undefined,
                 stun: dmg.stun,
                 nextAttackEffects: dmg.targetNextAttackEffects,
                 statusEffects: dmg.targetStatusEffects,
                 isCrit: Boolean(dmg.crit),
-                nonCritDamage: dmg.nonCritDamage,
+                nonCritDamage: scaledNonCrit,
                 nonCritPoiseDamage: dmg.nonCritPoiseDamage,
                 nonCritStun: dmg.nonCritStun,
                 bypassAC: true,

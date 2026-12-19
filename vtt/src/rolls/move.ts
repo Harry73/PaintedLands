@@ -436,9 +436,19 @@ export function renderDamageCardHtml(state: DamageCardState): string {
                 ${tags.length ? `<div class="pl-tag-row">${tags.join("")}</div>` : ""}
             </div>
             <footer class="pl-card-footer">
-                <button type="button" class="pl-btn pl-btn-primary" data-card-action="applyDamage" title="Apply damage and on-hit effects to targeted tokens">
-                    <i class="fa-solid fa-crosshairs"></i> Apply Damage
+                <button type="button" class="pl-btn pl-btn-primary" data-card-action="applyDamage" data-mult="1" title="Apply damage and on-hit effects to targeted tokens">
+                    <i class="fa-solid fa-crosshairs"></i> Apply
                 </button>
+                ${
+                    !state.instantKill
+                        ? `<button type="button" class="pl-btn pl-btn-token" data-card-action="applyDamage" data-mult="0.5" title="Apply half damage (rounded down)">
+                               ½
+                           </button>
+                           <button type="button" class="pl-btn pl-btn-token" data-card-action="applyDamage" data-mult="2" title="Apply double damage">
+                               2×
+                           </button>`
+                        : ""
+                }
             </footer>
         </div>
     `;
