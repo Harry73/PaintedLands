@@ -420,18 +420,11 @@ try {
             ],
             accuracyMod: 1,
             accuracyTokensSpent: 1,
+            targets: [{ actorUuid: "Scene.abc.Token.xyz.Actor.target", name: "Bandit <Boss>", ac: 12 }],
             damageFormula: "2d4",
-            baseDamage: 6,
-            damageDice: [
-                { value: 3, faces: 4, active: true, discarded: false },
-                { value: 3, faces: 4, active: true, discarded: false },
-            ],
             damageFlatBonus: 0,
             nonlethal: false,
             critRules: [{ rolls: [11], multiplier: 2, text: "Deal 2x damage" }],
-            bonusCritDamage: 0,
-            bonusCritDice: [],
-            d6Lines: [],
             poiseDamage: 5,
             bleedFormula: "1d4",
             tokensGainedText: "",
@@ -459,7 +452,40 @@ try {
         assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt; Slash &amp; &lt;Burn&gt;"), "move name escaped");
         assert.ok(html.includes("Bandit &lt;Boss&gt;"), "defender name escaped");
         assert.ok(html.includes("Critical Strike!"), "Shortblade +1 Accuracy Token triggered nat 10 -> 11 crit!");
-        assert.ok(html.includes(">12<"), "2x crit doubled base 6 damage to 12");
+        assert.ok(html.includes("MISS"), "Attack 12 vs AC 12+1=13 shows live MISS verdict");
+        assert.ok(html.includes("Roll Damage"), "Attack card exposes separate Roll Damage button");
+
+        const dmgHtml = moveRoll.renderDamageCardHtml({
+            actorUuid: sampleState.actorUuid,
+            actorName: sampleState.actorName,
+            moveName: sampleState.moveName,
+            weaponSkill: "shortblades",
+            order: 4,
+            damageFormula: "2d4",
+            baseDamage: 6,
+            damageDice: [
+                { value: 3, faces: 4, active: true, discarded: false },
+                { value: 3, faces: 4, active: true, discarded: false },
+            ],
+            damageFlatBonus: 0,
+            nonlethal: false,
+            crit: { rolls: [11], multiplier: 2, text: "Deal 2x damage" },
+            bonusCritDamage: 0,
+            bonusCritDice: [],
+            totalDamage: 12,
+            instantKill: false,
+            nonCritDamage: 6,
+            d6Lines: [],
+            poiseDamage: 5,
+            nonCritPoiseDamage: 5,
+            bleedFormula: "1d4",
+            stun: false,
+            nonCritStun: false,
+            hitTargetUuids: [],
+        });
+        assert.ok(!dmgHtml.includes("<script>"), "Damage card escapes moveName");
+        assert.ok(dmgHtml.includes(">12<"), "Damage card displays 2x crit total 12");
+        assert.ok(dmgHtml.includes("applyDamage"), "Damage card exposes Apply Damage button");
     }
     console.log("ok  Flag dot-safety positive control & chat card HTML escaping");
 

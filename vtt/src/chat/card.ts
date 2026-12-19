@@ -11,15 +11,15 @@
 import { SYSTEM_ID } from "../config.ts";
 import type { CharacterModel } from "../data/actor.ts";
 import { clampPoise, rerollPoiseCost } from "../rules/dice.ts";
-import { extractDice } from "./html.ts";
 import { getUndo, isUndone, mergeUndo, type ActorUndoDelta } from "./undo.ts";
 import {
     effectiveAttackTotal,
     effectiveCritForState,
-    effectiveDamageTotal,
     effectivePoiseDamage,
     effectiveStun,
     renderMoveCardHtml,
+    rollMoveDamage,
+    type DamageCardState,
     type MoveCardState,
 } from "../rolls/move.ts";
 import { rollVagabondSkill, type SkillCardFlags } from "../rolls/skill.ts";
@@ -113,28 +113,6 @@ export function spendAccuracyTokenOnCard(messageId: string): Promise<void> {
 
         // Shortblades crit-tier upgrade: apply ONLY the incremental difference from prevCrit -> nextCrit.
         if (nextCrit && nextCrit !== prevCrit) {
-            // If a consumed buff like Shortblades Sharpen/Stiletto had extra crit-only dice, roll them once upon first entering a crit.
-            if (!prevCrit && nextState.pendingCritBonusDice && nextState.damageDieFaces) {
-                const extraFormula = `${nextState.pendingCritBonusDice}d${nextState.damageDieFaces}`;
-                const extraRoll = await new Roll(extraFormula).evaluate();
-                nextState.baseDamage += extraRoll.total ?? 0;
-                nextState.damageDice = [...nextState.damageDice, ...extractDice(extraRoll)];
-                const m = nextState.damageFormula.match(/^(\d+)d(\d+)$/i);
-                if (m) {
-                    nextState.damageFormula = `${Number.parseInt(m[1], 10) + nextState.pendingCritBonusDice}d${m[2]}`;
-                }
-                nextState.pendingCritBonusDice = 0;
-            }
-
-            if (nextCrit.bonusDamage && nextCrit.bonusDamage !== prevCrit?.bonusDamage) {
-                const critRoll = await new Roll(nextCrit.bonusDamage).evaluate();
-                nextState.bonusCritDamage = critRoll.total ?? 0;
-                nextState.bonusCritDice = extractDice(critRoll);
-            } else if (!nextCrit.bonusDamage && prevCrit?.bonusDamage) {
-                nextState.bonusCritDamage = 0;
-                nextState.bonusCritDice = [];
-            }
-
             const poiseDiff = (nextCrit.poiseGain ?? 0) - (prevCrit?.poiseGain ?? 0);
             if (poiseDiff !== 0) {
                 const nextPoise = clampPoise(sys.poise.value + poiseDiff);
@@ -195,7 +173,12 @@ export function spendArmorTokenOnCard(messageId: string, targetActorUuid: string
         if (existing) existing[2] += 1;
         else spends.push([target.uuid!, target.name ?? "Target", 1]);
 
-        const nextState: MoveCardState = { ...state, armorTokenSpends: spends };
+        const targets = [...(state.targets ?? [])];
+        if (!targets.some((t) => t.actorUuid === target.uuid)) {
+            targets.push({ actorUuid: target.uuid!, name: target.name ?? "Target", ac: sys.ac });
+        }
+
+        const nextState: MoveCardState = { ...state, targets, armorTokenSpends: spends };
         const mergedUndo = mergeUndo(getUndo(message), {
             actorChanges: [{ actorUuid: target.uuid!, armorTokensDelta: -1 }],
         });
@@ -286,6 +269,44 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
         return;
     }
 
+    if (action === "rollDamage") {
+        await rollMoveDamage(message);
+        return;
+    }
+
+    if (action === "applyDamage") {
+        const dmg = flags?.damageCard as DamageCardState | undefined;
+        if (!dmg) return;
+        let targets = resolveTargetActors();
+        if (!targets.length && dmg.hitTargetUuids?.length) {
+            const resolved = await Promise.all(dmg.hitTargetUuids.map((u) => fromUuid(u)));
+            targets = resolved.filter((a): a is Actor.Implementation => Boolean(a));
+        }
+        if (!targets.length) {
+            ui.notifications?.warn("Target or select at least one token to apply damage.");
+            return;
+        }
+        for (const target of targets) {
+            await requestHit(target, {
+                sourceName: dmg.moveName,
+                damage: dmg.totalDamage,
+                nonlethal: dmg.nonlethal,
+                instantKill: dmg.instantKill,
+                poiseDamage: dmg.poiseDamage,
+                bleedFormula: dmg.bleedFormula || undefined,
+                stun: dmg.stun,
+                nextAttackEffects: dmg.targetNextAttackEffects,
+                statusEffects: dmg.targetStatusEffects,
+                isCrit: Boolean(dmg.crit),
+                nonCritDamage: dmg.nonCritDamage,
+                nonCritPoiseDamage: dmg.nonCritPoiseDamage,
+                nonCritStun: dmg.nonCritStun,
+                bypassAC: true,
+            });
+        }
+        return;
+    }
+
     if (action === "applyMove") {
         const state = flags?.moveCard as MoveCardState | undefined;
         if (!state) return;
@@ -295,29 +316,20 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
             return;
         }
         const attackTotal = state.isAttack ? effectiveAttackTotal(state) : undefined;
-        const { total: damage, instantKill, crit } = effectiveDamageTotal(state);
         const poiseDamage = effectivePoiseDamage(state);
         const stun = effectiveStun(state);
-        const nonCritDamage = Math.max(0, state.baseDamage + state.damageFlatBonus);
-        const nonCritPoiseDamage = state.poiseDamage + (state.d6PoiseLoss ?? 0);
-        const nonCritStun = Boolean(state.d6StunTriggered);
 
         for (const target of targets) {
             const armorEntry = state.armorTokenSpends.find(([u]) => u === target.uuid);
             await requestHit(target, {
                 sourceName: state.moveName,
-                damage,
+                damage: 0,
                 nonlethal: state.nonlethal,
-                instantKill,
                 poiseDamage,
                 bleedFormula: state.bleedFormula || undefined,
                 stun,
                 nextAttackEffects: state.targetNextAttackEffects,
                 statusEffects: state.targetStatusEffects,
-                isCrit: Boolean(crit),
-                nonCritDamage,
-                nonCritPoiseDamage,
-                nonCritStun,
                 attackTotal,
                 armorTokensBonus: armorEntry?.[2] ?? 0,
                 bypassAC: event.shiftKey || !state.isAttack,

@@ -1,7 +1,10 @@
 /**
- * Weapon Move execution: pre-roll Advantage/Disadvantage dialog, Poise requirement/cost, Token grants,
- * 2d6 / 3d6kh2 / 3d6kl2 Attack Roll, Damage Roll, Natural-roll Critical Strikes (plus Shortblades Accuracy Token
- * crit boost), d6 secondary rolls, and live-updatable Move chat cards.
+ * Weapon Move execution (PF2e-style two-step Attack -> Damage flow):
+ * 1. Attack Card: pre-roll Advantage/Disadvantage dialog, Poise requirement/cost, Token grants, one-shot attack
+ *    buff consumption, 2d6 / 3d6kh2 / 3d6kl2 Attack Roll, live target AC hit/miss checks, post-roll +1 Acc / +1 Arm
+ *    token spending, and a "Roll Damage" button (or "Apply Effects" for damage-less attacks).
+ * 2. Damage Card: clicking "Roll Damage" rolls damage dice (with active +1D/-1D, crit multipliers, bonus crit dice,
+ *    and on-hit d6 rolls) and posts a Damage Card with an "Apply" button.
  */
 import { SYSTEM_ID, WEAPON_SKILLS, type WeaponSkillKey } from "../config.ts";
 import { esc, extractDice, renderDiceChips, signed, type DieDisplay } from "../chat/html.ts";
@@ -23,12 +26,18 @@ import {
     matchCritRule,
     type AdvMode,
 } from "../rules/dice.ts";
-import type { CritRule, MoveStatusSpec, NextAttackEffectSpec } from "../rules/move-parser.ts";
+import type { CritRule, D6RollRule, MoveStatusSpec, NextAttackEffectSpec } from "../rules/move-parser.ts";
 import { checkMovePoiseEligibility } from "../rules/moves.ts";
 import { applyTokenDelta } from "../rules/tokens.ts";
 
+export interface MoveCardTarget {
+    actorUuid: string;
+    name: string;
+    ac: number;
+}
+
 /**
- * Plain JSON state stored in `flags["painted-lands"].moveCard`.
+ * Plain JSON state stored in `flags["painted-lands"].moveCard` (the Attack / Move card).
  * NOTE: Never use dotted UUIDs as object keys; `armorTokenSpends` uses `[actorUuid, actorName, count]` tuples!
  */
 export interface MoveCardState {
@@ -44,28 +53,23 @@ export interface MoveCardState {
     attackDice: DieDisplay[];
     accuracyMod: number;
     accuracyTokensSpent: number;
+    /** Target snapshots captured at roll time (or added when a defender spends an Armor Token). */
+    targets: MoveCardTarget[];
+    /** Damage formula already adjusted for active +1D/-1D buffs (rolled when the player clicks Roll Damage). */
     damageFormula: string;
-    baseDamage: number;
-    damageDice: DieDisplay[];
     damageFlatBonus: number;
     nonlethal: boolean;
     critRules: CritRule[];
-    bonusCritDamage: number;
-    bonusCritDice: DieDisplay[];
-    /** Extra damage dice from buffs like Shortblades Sharpen/Stiletto if a post-roll Accuracy Token pushes into a crit. */
-    pendingCritBonusDice?: number;
-    damageDieFaces?: number;
+    /** Extra damage dice from buffs like Shortblades Sharpen/Stiletto applied when rolling damage on a Critical Strike. */
+    critBonusDamageDice?: number;
     critHealResult?: number;
-    d6Result?: number;
-    d6StunTriggered?: boolean;
-    d6PoiseLoss?: number;
-    d6Lines: string[];
+    d6RollSpec?: D6RollRule | null;
     poiseDamage: number;
     bleedFormula: string;
     tokensGainedText: string;
-    /** One-shot buffs/debuffs granted to self by this move (displayed as buff tags). */
+    /** One-shot or lingering buffs/debuffs granted to self by this move (displayed as buff tags). */
     grantedEffects?: string[];
-    /** One-shot next-attack effects consumed by this attack roll. */
+    /** One-shot effects consumed by this move. */
     consumedEffects?: string[];
     /** One-shot next-attack debuffs inflicted on hit targets via Apply. */
     targetNextAttackEffects?: NextAttackEffectSpec[];
@@ -78,6 +82,39 @@ export interface MoveCardState {
     notes: string[];
     /** Tuples of [targetActorUuid, targetName, count] for defenders who spent Armor Tokens against this card. */
     armorTokenSpends: [string, string, number][];
+}
+
+/** Plain JSON state stored in `flags["painted-lands"].damageCard` (the Step 2 Damage card). */
+export interface DamageCardState {
+    actorUuid: string;
+    actorName: string;
+    moveName: string;
+    weaponSkill: WeaponSkillKey;
+    order: number;
+    damageFormula: string;
+    baseDamage: number;
+    damageDice: DieDisplay[];
+    damageFlatBonus: number;
+    nonlethal: boolean;
+    crit: CritRule | null;
+    bonusCritDamage: number;
+    bonusCritDice: DieDisplay[];
+    totalDamage: number;
+    instantKill: boolean;
+    nonCritDamage: number;
+    d6Result?: number;
+    d6StunTriggered?: boolean;
+    d6PoiseLoss?: number;
+    d6Lines: string[];
+    poiseDamage: number;
+    nonCritPoiseDamage: number;
+    bleedFormula: string;
+    stun: boolean;
+    nonCritStun: boolean;
+    targetNextAttackEffects?: NextAttackEffectSpec[];
+    targetStatusEffects?: MoveStatusSpec[];
+    /** Actor UUIDs of targets that were hit on the Attack card (fallback if nothing is currently targeted on Apply). */
+    hitTargetUuids: string[];
 }
 
 export interface MoveRollInput {
@@ -109,30 +146,49 @@ export function effectiveAttackTotal(state: MoveCardState): number {
     return state.naturalRoll + state.accuracyMod + state.accuracyTokensSpent;
 }
 
-export function effectiveDamageTotal(state: MoveCardState): { total: number; instantKill: boolean; crit: CritRule | null } {
-    const crit = effectiveCritForState(state);
-    if (crit?.instantKill) return { total: 0, instantKill: true, crit };
-    const total = computeDamageTotal(state.baseDamage, crit, state.bonusCritDamage) + state.damageFlatBonus;
-    return { total: Math.max(0, total), instantKill: false, crit };
-}
-
 export function effectivePoiseDamage(state: MoveCardState): number {
     const crit = effectiveCritForState(state);
-    return state.poiseDamage + (crit?.poiseDamage ?? 0) + (state.d6PoiseLoss ?? 0);
+    return state.poiseDamage + (crit?.poiseDamage ?? 0);
 }
 
 export function effectiveStun(state: MoveCardState): boolean {
     const crit = effectiveCritForState(state);
-    return Boolean(crit?.stun || state.d6StunTriggered);
+    return Boolean(crit?.stun);
 }
 
-/** Pure HTML renderer for a Move card (used both on creation and after spending Accuracy/Armor Tokens). */
+export interface TargetHitEvaluation {
+    actorUuid: string;
+    name: string;
+    baseAc: number;
+    armorBonus: number;
+    effectiveAc: number;
+    hit: boolean;
+}
+
+/** Evaluate each target on an Attack card against the live effective attack total and spent Armor Tokens. */
+export function evaluateTargetsForState(state: MoveCardState): TargetHitEvaluation[] {
+    const attackTotal = effectiveAttackTotal(state);
+    return (state.targets ?? []).map((t) => {
+        const armorBonus = state.armorTokenSpends.find(([u]) => u === t.actorUuid)?.[2] ?? 0;
+        const effectiveAc = t.ac + armorBonus;
+        return {
+            actorUuid: t.actorUuid,
+            name: t.name,
+            baseAc: t.ac,
+            armorBonus,
+            effectiveAc,
+            hit: attackTotal >= effectiveAc,
+        };
+    });
+}
+
+/** Pure HTML renderer for Step 1: the Move / Attack card (used on creation and after +1 Acc / +1 Arm). */
 export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { undone?: boolean } = {}): string {
     const skillLabel = WEAPON_SKILLS[state.weaponSkill]?.label ?? state.weaponSkill;
     const attackTotal = effectiveAttackTotal(state);
-    const { total: dmgTotal, instantKill, crit } = effectiveDamageTotal(state);
-    const totalPoiseDmg = effectivePoiseDamage(state);
-    const stuns = effectiveStun(state);
+    const crit = state.isAttack ? effectiveCritForState(state) : null;
+    const targetChecks = state.isAttack ? evaluateTargetsForState(state) : [];
+    const anyHit = targetChecks.length === 0 || targetChecks.some((t) => t.hit);
 
     const modeBadge =
         state.mode === "advantage" ? "Advantage" : state.mode === "disadvantage" ? "Disadvantage" : "";
@@ -161,6 +217,23 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
         </div>`
         : "";
 
+    const targetChecksSection = targetChecks.length
+        ? `
+        <div class="pl-target-checks">
+            ${targetChecks
+                .map((tc) => {
+                    const acDetail = tc.armorBonus ? `AC ${tc.baseAc}+${tc.armorBonus}=${tc.effectiveAc}` : `AC ${tc.effectiveAc}`;
+                    const cls = tc.hit ? (crit ? "pl-verdict-crit" : "pl-verdict-hit") : "pl-verdict-miss";
+                    const label = tc.hit ? (crit ? "CRIT HIT" : "HIT") : "MISS";
+                    return `<div class="pl-target-row">
+                        <span class="pl-target-name">vs ${esc(tc.name)} <small>(${acDetail})</small></span>
+                        <span class="pl-verdict ${cls}">${label}</span>
+                    </div>`;
+                })
+                .join("")}
+        </div>`
+        : "";
+
     const critSection = crit
         ? `
         <div class="pl-crit-banner">
@@ -175,17 +248,139 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
             ? `<div class="pl-hint">Shortblades: Accuracy Tokens can push natural ${state.naturalRoll} toward Critical Strike.</div>`
             : "";
 
+    const totalPoiseDmg = effectivePoiseDamage(state);
+    const stuns = effectiveStun(state);
+
+    const tags: string[] = [];
+    if (state.tokensGainedText) tags.push(`<span class="pl-tag pl-tag-buff">${esc(state.tokensGainedText)}</span>`);
+    for (const g of state.grantedEffects ?? []) tags.push(`<span class="pl-tag pl-tag-buff">${esc(g)}</span>`);
+    for (const c of state.consumedEffects ?? []) tags.push(`<span class="pl-tag">Used: ${esc(c)}</span>`);
+    if (totalPoiseDmg > 0) tags.push(`<span class="pl-tag pl-tag-cond">On Hit: −${totalPoiseDmg} Poise</span>`);
+    if (state.bleedFormula) tags.push(`<span class="pl-tag pl-tag-cond">On Hit: Bleed ${esc(state.bleedFormula)}</span>`);
+    for (const t of state.targetNextAttackEffects ?? []) {
+        tags.push(`<span class="pl-tag pl-tag-cond">On Hit: Next Atk ${esc(t.badge)}</span>`);
+    }
+    for (const t of state.targetStatusEffects ?? []) {
+        if (!t.reminderOnly && t.badge) {
+            tags.push(`<span class="pl-tag pl-tag-cond">On Hit: ${esc(t.badge)}</span>`);
+        }
+    }
+    if (stuns) tags.push(`<span class="pl-tag pl-tag-cond">On Hit: Stunned</span>`);
+    if (state.maneuver) tags.push(`<span class="pl-tag">${esc(state.maneuver)}</span>`);
+    if (state.aoe) tags.push(`<span class="pl-tag">${esc(state.aoe)}</span>`);
+
+    // Show armor spends for any defender not already shown in targetChecks
+    const listedTargets = new Set(targetChecks.map((t) => t.actorUuid));
+    const extraArmorSpends = state.armorTokenSpends.filter(([u]) => !listedTargets.has(u));
+    const armorSpendHtml = extraArmorSpends.length
+        ? `<div class="pl-armor-spends">${extraArmorSpends
+              .map(([, name, count]) => `<span class="pl-tag pl-tag-buff">${esc(name)}: +${count} AC (Armor Token)</span>`)
+              .join("")}</div>`
+        : "";
+
+    const notesList = [
+        ...(state.positionalNote ? [`<em>${esc(state.positionalNote)}</em>`] : []),
+        ...state.notes.map((n) => esc(n)),
+    ];
+
+    // Determine primary footer action button for Step 2:
+    // - Attack with damage formula or d6 roll -> "Roll Damage" (posts Damage card)
+    // - Attack without damage formula (e.g. Clangor, Blood Rain) -> "Apply Effects"
+    // - Non-attack with target effects (none currently, safe fallback) -> "Apply"
+    const needsDamageRoll = Boolean(state.isAttack && (state.damageFormula || state.d6RollSpec));
+    const hasDirectTargetEffect = Boolean(
+        !needsDamageRoll &&
+            (totalPoiseDmg > 0 ||
+                state.bleedFormula ||
+                stuns ||
+                (state.targetNextAttackEffects?.length ?? 0) > 0 ||
+                (state.targetStatusEffects?.length ?? 0) > 0),
+    );
+
+    let primaryBtnHtml = `<span class="pl-footer-spacer"></span>`;
+    if (needsDamageRoll) {
+        const effectiveFormula =
+            crit && state.critBonusDamageDice
+                ? adjustDamageDice(state.damageFormula, state.critBonusDamageDice)
+                : state.damageFormula;
+        const dmgLabel = crit?.instantKill
+            ? "Roll Damage (Instant Kill)"
+            : crit?.multiplier
+              ? `Roll Damage (${effectiveFormula} ×${crit.multiplier})`
+              : crit
+                ? `Roll Damage (${effectiveFormula} Crit)`
+                : effectiveFormula
+                  ? `Roll Damage (${effectiveFormula})`
+                  : "Roll Effects";
+        const btnCls = anyHit ? "pl-btn pl-btn-primary" : "pl-btn pl-btn-token";
+        primaryBtnHtml = `<button type="button" class="${btnCls}" data-card-action="rollDamage" title="Roll damage for this hit">
+            <i class="fa-solid fa-dice-d20"></i> ${esc(dmgLabel)}
+        </button>`;
+    } else if (hasDirectTargetEffect) {
+        const btnCls = anyHit ? "pl-btn pl-btn-primary" : "pl-btn pl-btn-token";
+        primaryBtnHtml = `<button type="button" class="${btnCls}" data-card-action="applyMove" title="Apply on-hit effects to targeted tokens">
+            <i class="fa-solid fa-crosshairs"></i> Apply Effects
+        </button>`;
+    }
+
+    return `
+        <div class="pl-card pl-move-card${undone ? " pl-undone" : ""}">
+            <header class="pl-card-header">
+                <div class="pl-card-heading">
+                    <span class="pl-card-title">${esc(state.moveName)}</span>
+                    <span class="pl-card-subtitle">${esc(skillLabel)} #${state.order}</span>
+                </div>
+                <div class="pl-card-badges">${poiseBadge}</div>
+            </header>
+            <div class="pl-card-body">
+                ${attackSection}
+                ${targetChecksSection}
+                ${critSection}
+                ${shortbladeHint}
+                ${tags.length ? `<div class="pl-tag-row">${tags.join("")}</div>` : ""}
+                ${armorSpendHtml}
+                ${notesList.length ? `<ul class="pl-notes-list">${notesList.map((l) => `<li>${l}</li>`).join("")}</ul>` : ""}
+            </div>
+            <footer class="pl-card-footer">
+                ${primaryBtnHtml}
+                ${
+                    state.isAttack
+                        ? `<button type="button" class="pl-btn pl-btn-token" data-card-action="spendAccuracyToken" title="Spend 1 Accuracy Token (+1 to hit)">
+                               +1 Acc
+                           </button>
+                           <button type="button" class="pl-btn pl-btn-token" data-card-action="spendArmorToken" title="Defender spends 1 Armor Token (+1 AC vs this attack)">
+                               +1 Arm
+                           </button>`
+                        : ""
+                }
+                <button type="button" class="pl-btn pl-btn-undo" data-card-action="undo" title="Undo move">
+                    <i class="fa-solid fa-rotate-left"></i>
+                </button>
+            </footer>
+        </div>
+    `;
+}
+
+/** Pure HTML renderer for Step 2: the Damage Card posted when the player clicks "Roll Damage". */
+export function renderDamageCardHtml(state: DamageCardState): string {
+    const skillLabel = WEAPON_SKILLS[state.weaponSkill]?.label ?? state.weaponSkill;
+    const crit = state.crit;
+
+    const critBadge = crit ? `<span class="pl-badge pl-badge-warn">Critical Strike</span>` : "";
+
     const damageSection =
-        state.damageFormula || instantKill
+        state.damageFormula || state.instantKill
             ? `
         <div class="pl-roll-box pl-roll-damage">
             <div class="pl-roll-summary" data-card-action="toggleDice" title="Click to expand/collapse dice">
                 <span class="pl-roll-label">Damage${state.nonlethal ? " (Nonlethal)" : ""}</span>
-                <span class="pl-roll-total">${instantKill ? "INSTANT KILL" : dmgTotal}</span>
+                <span class="pl-roll-total">${state.instantKill ? "INSTANT KILL" : state.totalDamage}</span>
                 <span class="pl-roll-sub">
                     ${esc(state.damageFormula)}${crit?.multiplier ? ` ×${crit.multiplier}` : ""}${
                         state.bonusCritDamage ? ` +${state.bonusCritDamage} crit` : ""
-                    }${state.damageFlatBonus ? ` ${signed(state.damageFlatBonus)}` : ""}
+                    }${state.damageFlatBonus ? ` ${signed(state.damageFlatBonus)}` : ""}${
+                        state.instantKill && state.nonCritDamage ? ` (base ${state.nonCritDamage})` : ""
+                    }
                 </span>
             </div>
             <div class="pl-dice-detail pl-collapsed">
@@ -207,11 +402,9 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
             : "";
 
     const tags: string[] = [];
-    if (state.tokensGainedText) tags.push(`<span class="pl-tag pl-tag-buff">${esc(state.tokensGainedText)}</span>`);
-    for (const g of state.grantedEffects ?? []) tags.push(`<span class="pl-tag pl-tag-buff">${esc(g)}</span>`);
-    for (const c of state.consumedEffects ?? []) tags.push(`<span class="pl-tag">Used: ${esc(c)}</span>`);
-    if (totalPoiseDmg > 0) tags.push(`<span class="pl-tag pl-tag-cond">Target −${totalPoiseDmg} Poise</span>`);
+    if (state.poiseDamage > 0) tags.push(`<span class="pl-tag pl-tag-cond">Target −${state.poiseDamage} Poise</span>`);
     if (state.bleedFormula) tags.push(`<span class="pl-tag pl-tag-cond">Bleed ${esc(state.bleedFormula)}</span>`);
+    if (state.stun) tags.push(`<span class="pl-tag pl-tag-cond">Stunned</span>`);
     for (const t of state.targetNextAttackEffects ?? []) {
         tags.push(`<span class="pl-tag pl-tag-cond">Target Next Attack: ${esc(t.badge)}</span>`);
     }
@@ -220,78 +413,133 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
             tags.push(`<span class="pl-tag pl-tag-cond">Target: ${esc(t.badge)}</span>`);
         }
     }
-    if (stuns) tags.push(`<span class="pl-tag pl-tag-cond">Stunned</span>`);
-    if (state.maneuver) tags.push(`<span class="pl-tag">${esc(state.maneuver)}</span>`);
-    if (state.aoe) tags.push(`<span class="pl-tag">${esc(state.aoe)}</span>`);
-
-    const armorSpendHtml = state.armorTokenSpends.length
-        ? `<div class="pl-armor-spends">${state.armorTokenSpends
-              .map(([, name, count]) => `<span class="pl-tag pl-tag-buff">${esc(name)}: +${count} AC (Armor Token)</span>`)
-              .join("")}</div>`
-        : "";
-
-    const notesList = [
-        ...(state.positionalNote ? [`<em>${esc(state.positionalNote)}</em>`] : []),
-        ...state.notes.map((n) => esc(n)),
-    ];
-
-    const hasApplicableEffect = Boolean(
-        state.isAttack ||
-            state.damageFormula ||
-            instantKill ||
-            totalPoiseDmg > 0 ||
-            state.bleedFormula ||
-            stuns ||
-            (state.targetNextAttackEffects?.length ?? 0) > 0 ||
-            (state.targetStatusEffects?.length ?? 0) > 0,
-    );
 
     return `
-        <div class="pl-card pl-move-card${undone ? " pl-undone" : ""}">
+        <div class="pl-card pl-damage-card">
             <header class="pl-card-header">
                 <div class="pl-card-heading">
-                    <span class="pl-card-title">${esc(state.moveName)}</span>
+                    <span class="pl-card-title">${esc(state.moveName)} — Damage</span>
                     <span class="pl-card-subtitle">${esc(skillLabel)} #${state.order}</span>
                 </div>
-                <div class="pl-card-badges">${poiseBadge}</div>
+                <div class="pl-card-badges">${critBadge}</div>
             </header>
             <div class="pl-card-body">
-                ${attackSection}
-                ${critSection}
-                ${shortbladeHint}
                 ${damageSection}
                 ${d6Section}
                 ${tags.length ? `<div class="pl-tag-row">${tags.join("")}</div>` : ""}
-                ${armorSpendHtml}
-                ${notesList.length ? `<ul class="pl-notes-list">${notesList.map((l) => `<li>${l}</li>`).join("")}</ul>` : ""}
             </div>
             <footer class="pl-card-footer">
-                ${
-                    hasApplicableEffect
-                        ? `<button type="button" class="pl-btn pl-btn-primary" data-card-action="applyMove" title="Apply to targeted tokens (Shift-click to bypass AC check)">
-                               <i class="fa-solid fa-crosshairs"></i> Apply
-                           </button>`
-                        : `<span class="pl-footer-spacer"></span>`
-                }
-                ${
-                    state.isAttack
-                        ? `<button type="button" class="pl-btn pl-btn-token" data-card-action="spendAccuracyToken" title="Spend 1 Accuracy Token (+1 to hit)">
-                               +1 Acc
-                           </button>
-                           <button type="button" class="pl-btn pl-btn-token" data-card-action="spendArmorToken" title="Defender spends 1 Armor Token (+1 AC vs this attack)">
-                               +1 Arm
-                           </button>`
-                        : ""
-                }
-                <button type="button" class="pl-btn pl-btn-undo" data-card-action="undo" title="Undo move">
-                    <i class="fa-solid fa-rotate-left"></i>
+                <button type="button" class="pl-btn pl-btn-primary" data-card-action="applyDamage" title="Apply damage and on-hit effects to targeted tokens">
+                    <i class="fa-solid fa-crosshairs"></i> Apply Damage
                 </button>
             </footer>
         </div>
     `;
 }
 
-/** Prompt the player for Advantage/Disadvantage & situational modifiers, then execute the Weapon Move. */
+/** Step 2: Roll damage (and any on-hit d6) from an existing Move Attack card and post a Damage Card. */
+export async function rollMoveDamage(attackMessage: ChatMessage.Implementation): Promise<ChatMessage.Implementation | null> {
+    const flags = (attackMessage.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+    const state = flags?.moveCard as MoveCardState | undefined;
+    if (!state) return null;
+
+    const actor = (await fromUuid(state.actorUuid)) as Actor.Implementation | null;
+    const crit = effectiveCritForState(state);
+    const rolls: Roll[] = [];
+
+    // Apply crit-only bonus damage dice (e.g. Shortblades Sharpen/Stiletto) if the attack is a Critical Strike
+    const finalFormula =
+        crit && state.critBonusDamageDice
+            ? adjustDamageDice(state.damageFormula, state.critBonusDamageDice)
+            : state.damageFormula;
+
+    let baseDamage = 0;
+    let damageDice: DieDisplay[] = [];
+    if (finalFormula) {
+        const dmgRoll = await new Roll(finalFormula).evaluate();
+        rolls.push(dmgRoll);
+        baseDamage = dmgRoll.total ?? 0;
+        damageDice = extractDice(dmgRoll);
+    }
+
+    let bonusCritDamage = 0;
+    let bonusCritDice: DieDisplay[] = [];
+    if (crit?.bonusDamage) {
+        const critRoll = await new Roll(crit.bonusDamage).evaluate();
+        rolls.push(critRoll);
+        bonusCritDamage = critRoll.total ?? 0;
+        bonusCritDice = extractDice(critRoll);
+    }
+
+    let d6Result: number | undefined;
+    let d6StunTriggered = false;
+    let d6PoiseLoss = 0;
+    if (state.d6RollSpec) {
+        const d6 = await new Roll("1d6").evaluate();
+        rolls.push(d6);
+        d6Result = d6.total ?? 1;
+        if (state.d6RollSpec.stunOn.includes(d6Result)) d6StunTriggered = true;
+        if (state.d6RollSpec.poiseLossTimes5) d6PoiseLoss = d6Result * 5;
+    }
+
+    const instantKill = Boolean(crit?.instantKill);
+    const nonCritDamage = Math.max(0, baseDamage + state.damageFlatBonus);
+    const totalDamage = instantKill
+        ? 0
+        : Math.max(0, computeDamageTotal(baseDamage, crit, bonusCritDamage) + state.damageFlatBonus);
+    const nonCritPoiseDamage = state.poiseDamage + d6PoiseLoss;
+    const poiseDamage = nonCritPoiseDamage + (crit?.poiseDamage ?? 0);
+    const nonCritStun = Boolean(d6StunTriggered);
+    const stun = Boolean(crit?.stun || d6StunTriggered);
+
+    const hitTargetUuids = evaluateTargetsForState(state)
+        .filter((t) => t.hit)
+        .map((t) => t.actorUuid);
+
+    const dmgState: DamageCardState = {
+        actorUuid: state.actorUuid,
+        actorName: state.actorName,
+        moveName: state.moveName,
+        weaponSkill: state.weaponSkill,
+        order: state.order,
+        damageFormula: finalFormula,
+        baseDamage,
+        damageDice,
+        damageFlatBonus: state.damageFlatBonus,
+        nonlethal: state.nonlethal,
+        crit,
+        bonusCritDamage,
+        bonusCritDice,
+        totalDamage,
+        instantKill,
+        nonCritDamage,
+        d6Result,
+        d6StunTriggered,
+        d6PoiseLoss,
+        d6Lines: state.d6RollSpec?.lines ?? [],
+        poiseDamage,
+        nonCritPoiseDamage,
+        bleedFormula: state.bleedFormula,
+        stun,
+        nonCritStun,
+        ...(state.targetNextAttackEffects?.length ? { targetNextAttackEffects: state.targetNextAttackEffects } : {}),
+        ...(state.targetStatusEffects?.length ? { targetStatusEffects: state.targetStatusEffects } : {}),
+        hitTargetUuids,
+    };
+
+    return (await ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor: (actor ?? undefined) as never }),
+        content: renderDamageCardHtml(dmgState),
+        rolls,
+        flags: {
+            [SYSTEM_ID]: {
+                damageCard: dmgState,
+            },
+        },
+    } as never)) as ChatMessage.Implementation;
+}
+
+/** Prompt the player for Advantage/Disadvantage & situational modifiers, then execute Step 1 (the Attack / Move). */
 export async function promptAndUseMove(
     actor: Actor.Implementation,
     item: Item.Implementation,
@@ -385,7 +633,7 @@ export async function promptAndUseMove(
             buttons: [
                 {
                     action: "use",
-                    label: auto.isAttack ? "Roll Move" : "Execute Move",
+                    label: auto.isAttack ? "Roll Attack" : "Execute Move",
                     icon: "fa-solid fa-swords",
                     default: true,
                     callback: (_ev: Event, button: HTMLButtonElement) => {
@@ -417,7 +665,7 @@ export async function promptAndUseMove(
     return executeMove(actor, item, input);
 }
 
-/** Roll and apply costs/tokens for a Weapon Move, posting the interactive chat card. */
+/** Step 1: Roll ONLY the Attack Roll (if an attack), check target ACs, apply Poise/Tokens/Buffs, and post the Move card. */
 export async function executeMove(
     actor: Actor.Implementation,
     item: Item.Implementation,
@@ -466,7 +714,7 @@ export async function executeMove(
 
     const effectiveCritRules = expandCritRules(auto.critRules, critRangeExpand);
 
-    // 1. Attack Roll
+    // 1. Attack Roll ONLY (damage is rolled in Step 2 via the "Roll Damage" button)
     let naturalRoll = 0;
     let attackDice: DieDisplay[] = [];
     const accuracyMod = auto.accuracyMod + actorSys.attackBonus + input.situationalAccuracy;
@@ -477,34 +725,25 @@ export async function executeMove(
         attackDice = extractDice(atkRoll);
     }
 
-    // 2. Check natural-roll crit
+    // Snapshot currently targeted tokens for live AC hit/miss checks on the Attack card
+    const targets: MoveCardTarget[] = [];
+    if (auto.isAttack) {
+        const seen = new Set<string>();
+        for (const tok of game.user?.targets ?? []) {
+            const targetActor = tok.actor as Actor.Implementation | null;
+            if (!targetActor?.uuid || seen.has(targetActor.uuid)) continue;
+            seen.add(targetActor.uuid);
+            const tSys = targetActor.system as unknown as CharacterModel;
+            targets.push({
+                actorUuid: targetActor.uuid,
+                name: tok.name || targetActor.name || "Target",
+                ac: tSys.ac,
+            });
+        }
+    }
+
+    // 2. Check natural-roll crit (and roll self-heal crit if any)
     const crit = auto.isAttack ? matchCritRule(effectiveCritRules, naturalRoll, 0, false) : null;
-
-    // 3. Damage Roll (includes damageDiceBonus + critBonusDamageDice if already critting)
-    const totalDiceMod = actorSys.damageDiceBonus + (crit ? critBonusDamageDice : 0);
-    const adjustedFormula = adjustDamageDice(auto.damageFormula, totalDiceMod);
-    const facesMatch = auto.damageFormula.match(/^\d+d(\d+)$/i);
-    const damageDieFaces = facesMatch ? Number.parseInt(facesMatch[1], 10) : undefined;
-    const pendingCritBonusDice = !crit && critBonusDamageDice > 0 && damageDieFaces ? critBonusDamageDice : 0;
-
-    let baseDamage = 0;
-    let damageDice: DieDisplay[] = [];
-    if (adjustedFormula) {
-        const dmgRoll = await new Roll(adjustedFormula).evaluate();
-        rolls.push(dmgRoll);
-        baseDamage = dmgRoll.total ?? 0;
-        damageDice = extractDice(dmgRoll);
-    }
-
-    let bonusCritDamage = 0;
-    let bonusCritDice: DieDisplay[] = [];
-    if (crit?.bonusDamage) {
-        const critRoll = await new Roll(crit.bonusDamage).evaluate();
-        rolls.push(critRoll);
-        bonusCritDamage = critRoll.total ?? 0;
-        bonusCritDice = extractDice(critRoll);
-    }
-
     let critHealResult: number | undefined;
     if (crit?.heal) {
         const healRoll = await new Roll(crit.heal).evaluate();
@@ -512,19 +751,10 @@ export async function executeMove(
         critHealResult = healRoll.total ?? 0;
     }
 
-    // 4. Secondary d6 roll (Stunning Slash, Comet Crush, Jesting Thrust, Skullduggery...)
-    let d6Result: number | undefined;
-    let d6StunTriggered = false;
-    let d6PoiseLoss = 0;
-    if (auto.d6Roll) {
-        const d6 = await new Roll("1d6").evaluate();
-        rolls.push(d6);
-        d6Result = d6.total ?? 1;
-        if (auto.d6Roll.stunOn.includes(d6Result)) d6StunTriggered = true;
-        if (auto.d6Roll.poiseLossTimes5) d6PoiseLoss = d6Result * 5;
-    }
+    // Pre-compute adjusted damage formula (preserving active +1D/-1D buffs after consumption!)
+    const adjustedFormula = adjustDamageDice(auto.damageFormula, actorSys.damageDiceBonus);
 
-    // 5. Apply Poise cost/gain, crit poise/heal, and Token gains to the actor
+    // 3. Apply Poise cost/gain, crit poise/heal, and Token gains to the actor
     const poiseDelta = move.poiseCost + (crit?.poiseGain ?? 0);
     const addAcc = auto.gainAccuracyTokens + (input.tokenChoiceKind === "accuracy" ? auto.tokenChoice : 0);
     const addArm = auto.gainArmorTokens + (input.tokenChoiceKind === "armor" ? auto.tokenChoice : 0);
@@ -567,7 +797,7 @@ export async function executeMove(
         await actor.update(update as never);
     }
 
-    // 6. Consume one-shot effects on the actor (recording snapshots so Undo restores them!)
+    // 4. Consume one-shot effects on the actor (recording snapshots so Undo restores them!)
     const deletedEffects = consumedEffectDocs.length ? snapshotEffectsForUndo(consumedEffectDocs) : [];
     const consumedNames = consumedEffectDocs.map((e) => e.name ?? "Effect");
     if (consumedEffectDocs.length) {
@@ -578,7 +808,7 @@ export async function executeMove(
         );
     }
 
-    // 7. Create any self-targeted next-attack or long-lived status effects granted by this move
+    // 5. Create any self-targeted next-attack or long-lived status effects granted by this move
     const selfNextSpecs = auto.nextAttackEffects.filter((s) => s.target === "self");
     const targetNextSpecs = auto.nextAttackEffects.filter((s) => s.target === "target");
     const selfStatusSpecs = auto.statusEffects.filter((s) => s.target === "self");
@@ -614,20 +844,14 @@ export async function executeMove(
         attackDice,
         accuracyMod,
         accuracyTokensSpent: 0,
+        targets,
         damageFormula: adjustedFormula,
-        baseDamage,
-        damageDice,
         damageFlatBonus: actorSys.damageBonus + input.situationalDamage,
         nonlethal: auto.nonlethal,
         critRules: effectiveCritRules,
-        bonusCritDamage,
-        bonusCritDice,
-        ...(pendingCritBonusDice ? { pendingCritBonusDice, damageDieFaces } : {}),
+        ...(critBonusDamageDice ? { critBonusDamageDice } : {}),
         critHealResult,
-        d6Result,
-        d6StunTriggered,
-        d6PoiseLoss,
-        d6Lines: auto.d6Roll?.lines ?? [],
+        ...(auto.d6Roll ? { d6RollSpec: auto.d6Roll } : {}),
         poiseDamage: auto.poiseDamage,
         bleedFormula: effectiveBleedFormula,
         tokensGainedText: tokenParts.join(", "),

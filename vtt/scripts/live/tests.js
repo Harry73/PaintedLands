@@ -215,46 +215,44 @@ test("poise clamps to [0, 100] across moves, recovery, combat start, and round r
     }
 });
 
-test("move execution, real AC hit/miss flipped by tokens, delta-safe Undo, and full token restore", async () => {
+test("two-step attack -> damage flow, live AC hit/miss flipped by tokens, delta-safe Undo, and full token restore", async () => {
     const fx = await fixture();
     try {
         const slash = await addFromPack(fx.hero, "moves", "Flicker Slash");
         await fx.hero.adjustTokens(1, 0);
         await fx.enemy.adjustTokens(0, 1);
 
+        // Target enemy before rolling so the Attack card checks AC automatically!
+        fx.enemyToken.setTarget(true, { releaseOthers: true });
         const card = await fx.hero.useMove(slash, { skipDialog: true });
         equal(fx.hero.system.poise.value, 70, "Flicker Slash grants +10 Poise");
         equal(fx.hero.system.tokens.accuracy, 2, "1 existing + 1 gained = 2 Accuracy Tokens");
 
-        // Set enemy AC to exactly attackTotal + 1 so normal Apply misses, then +1 Acc flips it to a HIT!
-        const nat = card.flags["painted-lands"].moveCard.naturalRoll;
-        const mod = card.flags["painted-lands"].moveCard.accuracyMod;
-        const baseTotal = nat + mod;
-        // Adjust enemy AC via ActiveEffect so AC = baseTotal + 1
-        await fx.enemy.createEmbeddedDocuments("ActiveEffect", [
-            { name: "Test AC", system: { changes: [{ key: "system.bonuses.ac", type: "add", value: String(baseTotal + 1 - 6) }] } },
-        ]);
-        equal(fx.enemy.system.ac, baseTotal + 1, "enemy AC set to attackTotal + 1");
+        // Force attack total to AC - 1 so Attack card shows MISS, then +1 Acc flips it to HIT, then +1 Arm flips it back!
+        const st = foundry.utils.deepClone(card.flags["painted-lands"].moveCard);
+        st.naturalRoll = 5;
+        st.accuracyMod = 0;
+        st.targets = [{ actorUuid: fx.enemy.uuid, name: fx.enemy.name, ac: 6 }];
+        await card.update({ "flags.painted-lands.moveCard": st, content: card.content });
 
-        await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="applyMove"]`));
-        fx.enemyToken.setTarget(true, { releaseOthers: true });
-
-        // Normal Apply -> Miss!
-        const beforeMiss = game.messages.size;
-        clickCard(card, "applyMove");
-        const missMsg = await until(() => (game.messages.size > beforeMiss ? [...game.messages].at(-1) : null));
-        assert(missMsg.content.includes("Missed"), "attack below AC misses");
-        equal(fx.enemy.system.health.value, 30, "no damage on miss");
-
-        // Spend +1 Accuracy Token -> attackTotal now meets AC -> HIT!
+        // Spend +1 Accuracy Token -> attackTotal becomes 6 vs AC 6 -> Attack card live-updates to HIT!
+        await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="spendAccuracyToken"]`));
         clickCard(card, "spendAccuracyToken");
-        await until(() => fx.hero.system.tokens.accuracy === 1 && card.flags["painted-lands"].moveCard.accuracyTokensSpent === 1);
+        await until(() => fx.hero.system.tokens.accuracy === 1 && card.content.includes("HIT"));
 
+        // Click Roll Damage -> posts separate Damage card!
+        const beforeDmg = game.messages.size;
+        clickCard(card, "rollDamage");
+        const dmgCard = await until(() => (game.messages.size > beforeDmg ? [...game.messages].at(-1) : null));
+        const dmg = dmgCard.flags["painted-lands"].damageCard.totalDamage;
+        assert(dmg > 0, "Damage card rolled positive damage");
+
+        // Click Apply Damage on the Damage card -> applies damage to enemy
+        await until(() => document.querySelector(`.chat-message[data-message-id="${dmgCard.id}"] [data-card-action="applyDamage"]`));
         const beforeHit = game.messages.size;
-        clickCard(card, "applyMove");
+        clickCard(dmgCard, "applyDamage");
         const hitMsg = await until(() => (game.messages.size > beforeHit ? [...game.messages].at(-1) : null));
-        const dmg = card.flags["painted-lands"].moveCard.baseDamage;
-        equal(fx.enemy.system.health.value, 30 - dmg, "spending +1 Acc turned miss into real AC hit");
+        equal(fx.enemy.system.health.value, 30 - dmg, "Apply Damage deducted rolled damage");
 
         // Simulate an unrelated subsequent 2-HP Bleed tick BEFORE undoing the hit!
         await fx.enemy.update({ "system.health.value": fx.enemy.system.health.value - 2 });
@@ -266,9 +264,9 @@ test("move execution, real AC hit/miss flipped by tokens, delta-safe Undo, and f
         await until(() => fx.enemy.system.health.value === afterBleed + dmg);
         equal(fx.enemy.system.health.value, 28, "undo preserved unrelated 2-HP Bleed damage");
 
-        // Spend defender +1 Arm, then undo the whole move card -> restores hero Poise, hero Acc tokens, AND enemy Arm tokens!
+        // Spend defender +1 Arm -> flips Attack card back to MISS, then Undo restores hero Poise, hero Acc, and enemy Arm!
         clickCard(card, "spendArmorToken");
-        await until(() => fx.enemy.system.tokens.armor === 0);
+        await until(() => fx.enemy.system.tokens.armor === 0 && card.content.includes("MISS"));
 
         clickCard(card, "undo");
         await until(
@@ -455,11 +453,15 @@ test("heavy armor (via Base Armor & Item): +2 AC (8), -15 start Poise, and -2 hi
 
         const slash = await addFromPack(fx.enemy, "moves", "Straight Slash");
         const card = await fx.enemy.useMove(slash, { skipDialog: true });
-        await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="applyMove"]`));
-        const dmg = card.flags["painted-lands"].moveCard.baseDamage;
+        await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="rollDamage"]`));
+        const beforeDmg = game.messages.size;
+        clickCard(card, "rollDamage");
+        const dmgCard = await until(() => (game.messages.size > beforeDmg ? [...game.messages].at(-1) : null));
+        const dmg = dmgCard.flags["painted-lands"].damageCard.totalDamage;
+        await until(() => document.querySelector(`.chat-message[data-message-id="${dmgCard.id}"] [data-card-action="applyDamage"]`));
         fx.heroToken.setTarget(true, { releaseOthers: true });
         const beforeMsg = game.messages.size;
-        clickCard(card, "applyMove", { shift: true });
+        clickCard(dmgCard, "applyDamage");
         const applyMsg = await until(() => (game.messages.size > beforeMsg ? [...game.messages].at(-1) : null));
         const expectedTaken = Math.max(0, dmg - 2);
         equal(fx.hero.system.health.value, 40 - expectedTaken, `Heavy Armor reduced ${dmg} damage by 2 to ${expectedTaken}`);
@@ -565,14 +567,22 @@ test("Tier 1/2 automated statuses (Guard, Adamantium Armor, Stillness, Recklessn
         const card = await fx.enemy.useMove(slash, { skipDialog: true });
         const st = foundry.utils.deepClone(card.flags["painted-lands"].moveCard);
         st.naturalRoll = 11; // 2x crit
-        st.baseDamage = 6;
-        st.damageFlatBonus = 0;
         await card.update({ "flags.painted-lands.moveCard": st });
 
-        await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="applyMove"]`));
+        await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="rollDamage"]`));
+        const beforeDmg = game.messages.size;
+        clickCard(card, "rollDamage");
+        const dmgCard = await until(() => (game.messages.size > beforeDmg ? [...game.messages].at(-1) : null));
+        const ds = foundry.utils.deepClone(dmgCard.flags["painted-lands"].damageCard);
+        ds.baseDamage = 6;
+        ds.nonCritDamage = 6;
+        ds.totalDamage = 12;
+        await dmgCard.update({ "flags.painted-lands.damageCard": ds });
+
+        await until(() => document.querySelector(`.chat-message[data-message-id="${dmgCard.id}"] [data-card-action="applyDamage"]`));
         fx.heroToken.setTarget(true, { releaseOthers: true });
         const beforeApply = game.messages.size;
-        clickCard(card, "applyMove", { shift: true });
+        clickCard(dmgCard, "applyDamage");
         const applyMsg = await until(() => (game.messages.size > beforeApply ? [...game.messages].at(-1) : null));
         equal(fx.hero.system.health.value, 37, "Adamantium Armor negated 2x crit (12 -> 6) and Guard halved 6 -> 3 (40 -> 37)");
         equal(fx.hero.effects.size, 1, "Adamantium Armor, Guard, and Stillness consumed; Genesis remains");

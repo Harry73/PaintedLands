@@ -956,6 +956,53 @@ tr.draggable:hover .pl-drag-handle {
     color: #b7afa2;
 }
 
+.pl-target-checks {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.pl-target-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 3px 7px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.05);
+    font-size: 0.82rem;
+}
+
+.pl-target-name small {
+    color: #b7ad9e;
+}
+
+.pl-verdict {
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    padding: 1px 6px;
+    border-radius: 3px;
+}
+
+.pl-verdict-hit {
+    background: rgba(33, 94, 47, 0.4);
+    border: 1px solid #2e8442;
+    color: #7ee093;
+}
+
+.pl-verdict-crit {
+    background: rgba(180, 90, 20, 0.45);
+    border: 1px solid #d97706;
+    color: #fde68a;
+}
+
+.pl-verdict-miss {
+    background: rgba(158, 42, 43, 0.35);
+    border: 1px solid #9e2a2b;
+    color: #f39a9a;
+}
+
 .pl-crit-banner {
     padding: 4px 8px;
     border-radius: 4px;
