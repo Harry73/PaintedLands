@@ -543,8 +543,30 @@ tr.draggable:hover .pl-drag-handle {
 
 .pl-move-badges {
     display: flex;
-    gap: 4px;
+    align-items: center;
+    gap: 6px;
     flex: 0 0 auto;
+}
+
+.pl-col-planned {
+    width: 58px;
+    display: flex;
+    justify-content: flex-end;
+    flex: 0 0 58px;
+}
+
+.pl-col-req {
+    width: 56px;
+    display: flex;
+    justify-content: center;
+    flex: 0 0 56px;
+}
+
+.pl-col-cost {
+    width: 44px;
+    display: flex;
+    justify-content: center;
+    flex: 0 0 44px;
 }
 
 .pl-move-expand {

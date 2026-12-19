@@ -75,11 +75,17 @@
               <a class="pl-move-name" data-action="toggleMoveDetails" title="Click to inspect move details">{{m.name}}</a>
               <span class="pl-move-summary">{{m.summary}}</span>
               <div class="pl-move-badges">
-                {{#if m.isRevealedPlan}}<span class="pl-chip pl-chip-accent">Planned</span>{{/if}}
-                {{#if m.poiseRequirement}}
-                <span class="pl-badge {{#unless m.metPoise}}pl-badge-warn{{/unless}}" title="Poise Requirement">Req {{m.poiseRequirement}}</span>
-                {{/if}}
-                <span class="pl-badge {{#if m.poisePositive}}pl-badge-gain{{else if m.poiseNegative}}pl-badge-cost{{/if}}" title="Poise Cost/Gain">{{m.poiseCostLabel}}</span>
+                <span class="pl-col-planned">
+                  {{#if m.isRevealedPlan}}<span class="pl-chip pl-chip-accent">Planned</span>{{/if}}
+                </span>
+                <span class="pl-col-req">
+                  {{#if m.poiseRequirement}}
+                  <span class="pl-badge {{#unless m.metPoise}}pl-badge-warn{{/unless}}" title="Poise Requirement">Req {{m.poiseRequirement}}</span>
+                  {{/if}}
+                </span>
+                <span class="pl-col-cost">
+                  <span class="pl-badge {{#if m.poisePositive}}pl-badge-gain{{else if m.poiseNegative}}pl-badge-cost{{/if}}" title="Poise Cost/Gain">{{m.poiseCostLabel}}</span>
+                </span>
               </div>
               {{#if @root.inPlanning}}
               <button
