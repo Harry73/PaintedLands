@@ -235,7 +235,6 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
 
     // Check hit vs AC unless bypassed (e.g., Shift-click, AoE spell, or bleed tick).
     if (!hit.bypassAC && hit.attackTotal !== undefined && hit.attackTotal < effectiveAc) {
-        const acNote = hit.armorTokensBonus ? `${sys.ac} + ${hit.armorTokensBonus} Armor Token` : `${sys.ac}`;
         const html = `
             <div class="pl-card pl-apply-card pl-miss">
                 <header class="pl-card-header">
@@ -243,7 +242,7 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
                     <span class="pl-badge pl-badge-muted">${esc(hit.sourceName)}</span>
                 </header>
                 <div class="pl-card-body">
-                    <p>Attack <strong>${hit.attackTotal}</strong> did not meet AC <strong>${effectiveAc}</strong> (${acNote}).</p>
+                    <p>Attack <strong>${hit.attackTotal}</strong> missed.</p>
                 </div>
             </div>
         `;

@@ -889,22 +889,6 @@ tr.draggable:hover .pl-drag-handle {
     pointer-events: none;
 }
 
-.pl-apply-body {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 5px 8px;
-}
-
-.pl-apply-lines {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    flex: 1;
-    min-width: 0;
-}
-
 .pl-card-header {
     display: flex;
     align-items: center;
@@ -938,6 +922,22 @@ tr.draggable:hover .pl-drag-handle {
     display: flex;
     flex-direction: column;
     gap: 6px;
+}
+
+.pl-card-body.pl-apply-body {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+}
+
+.pl-apply-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
 }
 
 .pl-card-body p {

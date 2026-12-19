@@ -229,11 +229,11 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
         <div class="pl-target-checks">
             ${targetChecks
                 .map((tc) => {
-                    const acDetail = tc.armorBonus ? `AC ${tc.baseAc}+${tc.armorBonus}=${tc.effectiveAc}` : `AC ${tc.effectiveAc}`;
+                    const armNote = tc.armorBonus ? ` <small>(+${tc.armorBonus} Arm)</small>` : "";
                     const cls = tc.hit ? (crit ? "pl-verdict-crit" : "pl-verdict-hit") : "pl-verdict-miss";
                     const label = tc.hit ? (crit ? "CRIT HIT" : "HIT") : "MISS";
                     return `<div class="pl-target-row">
-                        <span class="pl-target-name">vs ${esc(tc.name)} <small>(${acDetail})</small></span>
+                        <span class="pl-target-name">vs ${esc(tc.name)}${armNote}</span>
                         <span class="pl-verdict ${cls}">${label}</span>
                     </div>`;
                 })
