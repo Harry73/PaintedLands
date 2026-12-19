@@ -598,7 +598,8 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             const action = BASIC_ACTIONS.find((a) => a.id === actionId);
             if (!action) return;
             const draft = this.#syncDraftForContext(planCtx);
-            draft.preset = action.name;
+            const alreadySelected = (!planCtx.isReady || draft.dirty) && draft.preset === action.name;
+            draft.preset = alreadySelected ? "" : action.name;
             draft.dirty = true;
             void this.render({ parts: ["actions"] } as never);
             return;
@@ -619,7 +620,9 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             return;
         }
         const draft = this.#syncDraftForContext(planCtx);
-        draft.preset = item.name ?? "Move";
+        const name = item.name ?? "Move";
+        const alreadySelected = (!planCtx.isReady || draft.dirty) && draft.preset === name;
+        draft.preset = alreadySelected ? "" : name;
         draft.dirty = true;
         void this.render({ parts: ["actions"] } as never);
     }
@@ -631,7 +634,9 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
         const item = id ? this.plActor.items.get(id) : null;
         if (!item) return;
         const draft = this.#syncDraftForContext(planCtx);
-        draft.preset = `Cast ${item.name}`;
+        const name = `Cast ${item.name}`;
+        const alreadySelected = (!planCtx.isReady || draft.dirty) && draft.preset === name;
+        draft.preset = alreadySelected ? "" : name;
         draft.dirty = true;
         void this.render({ parts: ["actions"] } as never);
     }

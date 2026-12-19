@@ -73,9 +73,9 @@
               <i class="fa-solid fa-grip-vertical pl-drag-handle" title="Drag to reorder"></i>
               <span class="pl-move-order">#{{m.order}}</span>
               <a class="pl-move-name" data-action="toggleMoveDetails" title="Click to inspect move details">{{m.name}}</a>
-              {{#if m.isRevealedPlan}}<span class="pl-chip pl-chip-accent">Planned</span>{{/if}}
               <span class="pl-move-summary">{{m.summary}}</span>
               <div class="pl-move-badges">
+                {{#if m.isRevealedPlan}}<span class="pl-chip pl-chip-accent">Planned</span>{{/if}}
                 {{#if m.poiseRequirement}}
                 <span class="pl-badge {{#unless m.metPoise}}pl-badge-warn{{/unless}}" title="Poise Requirement">Req {{m.poiseRequirement}}</span>
                 {{/if}}
