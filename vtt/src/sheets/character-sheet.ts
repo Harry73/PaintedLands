@@ -94,6 +94,8 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             toggleEffect: PaintedLandsCharacterSheet.#onToggleEffect as ActionHandler,
             addTrait: PaintedLandsCharacterSheet.#onAddTrait as ActionHandler,
             removeTrait: PaintedLandsCharacterSheet.#onRemoveTrait as ActionHandler,
+            addPhysicalTrait: PaintedLandsCharacterSheet.#onAddPhysicalTrait as ActionHandler,
+            removePhysicalTrait: PaintedLandsCharacterSheet.#onRemovePhysicalTrait as ActionHandler,
         },
     };
 
@@ -489,6 +491,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             actorEffects,
             equipmentEffects,
             traits: sys.details.traits,
+            physicalTraits: sys.details.physicalTraits,
             enrichedPhysical,
             enrichedBio,
         } as never;
@@ -784,7 +787,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
     }
 
     static async #onAddTrait(this: PaintedLandsCharacterSheet): Promise<void> {
-        const traits = [...this.plActor.plSystem.details.traits, { text: "", landRelated: false }];
+        const traits = [...this.plActor.plSystem.details.traits, { text: "", landRelated: false, permanence: "mutable" }];
         await this.plActor.update({ "system.details.traits": traits } as never);
     }
 
@@ -793,5 +796,24 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
         if (index < 0) return;
         const traits = this.plActor.plSystem.details.traits.filter((_, i) => i !== index);
         await this.plActor.update({ "system.details.traits": traits } as never);
+    }
+
+    static async #onAddPhysicalTrait(this: PaintedLandsCharacterSheet): Promise<void> {
+        const physicalTraits = [
+            ...this.plActor.plSystem.details.physicalTraits,
+            { text: "", permanence: "mutable" },
+        ];
+        await this.plActor.update({ "system.details.physicalTraits": physicalTraits } as never);
+    }
+
+    static async #onRemovePhysicalTrait(
+        this: PaintedLandsCharacterSheet,
+        _event: PointerEvent,
+        target: HTMLElement,
+    ): Promise<void> {
+        const index = Number.parseInt(target.dataset.index ?? "-1", 10);
+        if (index < 0) return;
+        const physicalTraits = this.plActor.plSystem.details.physicalTraits.filter((_, i) => i !== index);
+        await this.plActor.update({ "system.details.physicalTraits": physicalTraits } as never);
     }
 }

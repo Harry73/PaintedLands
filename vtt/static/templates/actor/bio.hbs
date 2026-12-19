@@ -11,6 +11,10 @@
       {{#each traits as |tr idx|}}
       <div class="pl-trait-row">
         <input type="text" name="system.details.traits.{{idx}}.text" value="{{tr.text}}" placeholder="Personality trait..." />
+        <select class="pl-trait-perm {{#if (eq tr.permanence "permanent")}}is-permanent{{/if}}" name="system.details.traits.{{idx}}.permanence" title="Permanent traits are preserved through deaths; Mutable traits may change on rebirth">
+          <option value="mutable" {{#if (eq tr.permanence "mutable")}}selected{{/if}}>Mutable</option>
+          <option value="permanent" {{#if (eq tr.permanence "permanent")}}selected{{/if}}>Permanent</option>
+        </select>
         <label class="pl-inline-check" title="Related to the character's relationship to the land">
           <input type="checkbox" name="system.details.traits.{{idx}}.landRelated" {{checked tr.landRelated}} />
           <span>Land</span>
@@ -22,15 +26,35 @@
       {{/each}}
     </div>
     {{else}}
-    <p class="pl-empty">No personality traits yet. Traits shift whenever a Vagabond dies and is reborn from the earth.</p>
+    <p class="pl-empty">No personality traits yet. Mark any trait <strong>Permanent</strong> to preserve it through deaths.</p>
     {{/if}}
   </div>
 
   <div class="pl-section">
-    <h3>Physical Features</h3>
-    <prose-mirror name="system.details.physicalFeatures" value="{{system.details.physicalFeatures}}" toggled>
-      {{{enrichedPhysical}}}
-    </prose-mirror>
+    <div class="pl-section-head">
+      <h3>Physical Features</h3>
+      <button type="button" class="pl-btn-sm" data-action="addPhysicalTrait">
+        <i class="fa-solid fa-plus"></i> Add Feature
+      </button>
+    </div>
+    {{#if physicalTraits.length}}
+    <div class="pl-trait-list">
+      {{#each physicalTraits as |ft idx|}}
+      <div class="pl-trait-row">
+        <input type="text" name="system.details.physicalTraits.{{idx}}.text" value="{{ft.text}}" placeholder="Physical feature..." />
+        <select class="pl-trait-perm {{#if (eq ft.permanence "permanent")}}is-permanent{{/if}}" name="system.details.physicalTraits.{{idx}}.permanence" title="Permanent features are preserved through deaths; Mutable features may change on rebirth">
+          <option value="mutable" {{#if (eq ft.permanence "mutable")}}selected{{/if}}>Mutable</option>
+          <option value="permanent" {{#if (eq ft.permanence "permanent")}}selected{{/if}}>Permanent</option>
+        </select>
+        <button type="button" class="pl-icon-btn" data-action="removePhysicalTrait" data-index="{{idx}}" title="Remove feature">
+          <i class="fa-solid fa-trash"></i>
+        </button>
+      </div>
+      {{/each}}
+    </div>
+    {{else}}
+    <p class="pl-empty">No physical features yet. Mark any feature <strong>Permanent</strong> to preserve it through deaths.</p>
+    {{/if}}
   </div>
 
   <div class="pl-section">

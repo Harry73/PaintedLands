@@ -92,6 +92,21 @@ function defineCharacterSchema() {
                 new fields.SchemaField({
                     text: text(),
                     landRelated: new fields.BooleanField({ required: true, initial: false }),
+                    permanence: new fields.StringField({
+                        required: true,
+                        choices: ["mutable", "permanent"],
+                        initial: "mutable",
+                    }),
+                }),
+            ),
+            physicalTraits: new fields.ArrayField(
+                new fields.SchemaField({
+                    text: text(),
+                    permanence: new fields.StringField({
+                        required: true,
+                        choices: ["mutable", "permanent"],
+                        initial: "mutable",
+                    }),
                 }),
             ),
             physicalFeatures: new fields.HTMLField(),

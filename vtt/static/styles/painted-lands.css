@@ -868,6 +868,19 @@ tr.draggable:hover .pl-drag-handle {
     flex: 1;
 }
 
+.pl-trait-perm {
+    width: 104px;
+    height: 26px;
+    flex: 0 0 104px;
+    font-size: 0.8rem;
+}
+
+.pl-trait-perm.is-permanent {
+    border-color: var(--pl-gold);
+    color: var(--pl-gold);
+    font-weight: 600;
+}
+
 /* -------------------------------------------- */
 /*  Item Sheet                                  */
 /* -------------------------------------------- */
