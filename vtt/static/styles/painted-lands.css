@@ -1166,17 +1166,26 @@ tr.draggable:hover .pl-drag-handle {
 }
 
 .pl-plan-btn {
-    height: 18px;
-    padding: 0 6px;
-    font-size: 0.7rem;
+    height: 20px;
+    padding: 0 8px;
+    font-size: 0.72rem;
+    font-weight: 700;
     line-height: 1;
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    border-radius: 3px;
+    border-radius: 4px;
     margin-right: 4px;
     flex: 0 0 auto;
     width: auto;
+    background: rgba(180, 90, 20, 0.38);
+    border: 1px solid #d97706;
+    color: #fde68a;
+}
+
+.pl-plan-btn:hover {
+    background: rgba(217, 119, 6, 0.6);
+    color: #fff;
 }
 
 .pl-plan-btn.is-ready {
