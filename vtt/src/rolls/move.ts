@@ -303,7 +303,7 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
             crit && state.critBonusDamageDice
                 ? adjustDamageDice(state.damageFormula, state.critBonusDamageDice)
                 : state.damageFormula;
-        const dmgLabel = crit?.instantKill
+        const dmgTitle = crit?.instantKill
             ? "Roll Damage (Instant Kill)"
             : crit?.multiplier
               ? `Roll Damage (${effectiveFormula} ×${crit.multiplier})`
@@ -311,10 +311,10 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
                 ? `Roll Damage (${effectiveFormula} Crit)`
                 : effectiveFormula
                   ? `Roll Damage (${effectiveFormula})`
-                  : "Roll Effects";
+                  : "Roll on-hit effects";
         const btnCls = anyHit ? "pl-btn pl-btn-primary" : "pl-btn pl-btn-token";
-        primaryBtnHtml = `<button type="button" class="${btnCls}" data-card-action="rollDamage" title="Roll damage for this hit">
-            <i class="fa-solid fa-dice-d20"></i> ${esc(dmgLabel)}
+        primaryBtnHtml = `<button type="button" class="${btnCls}" data-card-action="rollDamage" title="${esc(dmgTitle)}">
+            <i class="fa-solid fa-dice-d20"></i> Damage
         </button>`;
     } else if (hasDirectTargetEffect) {
         const btnCls = anyHit ? "pl-btn pl-btn-primary" : "pl-btn pl-btn-token";

@@ -453,7 +453,7 @@ try {
         assert.ok(html.includes("Bandit &lt;Boss&gt;"), "defender name escaped");
         assert.ok(html.includes("Critical Strike!"), "Shortblade +1 Accuracy Token triggered nat 10 -> 11 crit!");
         assert.ok(html.includes("MISS"), "Attack 12 vs AC 12+1=13 shows live MISS verdict");
-        assert.ok(html.includes("Roll Damage"), "Attack card exposes separate Roll Damage button");
+        assert.ok(html.includes('data-card-action="rollDamage"'), "Attack card exposes separate Damage button");
 
         const dmgHtml = moveRoll.renderDamageCardHtml({
             actorUuid: sampleState.actorUuid,
