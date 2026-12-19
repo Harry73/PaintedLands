@@ -643,6 +643,54 @@ test("one-shot next-attack buffs (+1D) apply automatically, appear in EffectsPan
     }
 });
 
+test("planning directly from the Character Sheet Actions tab (Plan -> Lock In -> Unready -> Reveal)", async () => {
+    const fx = await fixture();
+    try {
+        const slash = await addFromPack(fx.hero, "moves", "Straight Slash");
+        const swallow = await addFromPack(fx.hero, "moves", "Swallow Reversal"); // Req 90 (hero has 60 -> disabled)
+        const combat = await fx.createCombat({ active: true });
+        const [cHero] = await combat.createEmbeddedDocuments("Combatant", [
+            { tokenId: fx.heroToken.id, actorId: fx.hero.id, sceneId: fx.scene.id },
+        ]);
+        await combat.startCombat();
+
+        await fx.hero.sheet.render({ force: true });
+        await until(() => fx.hero.sheet.rendered);
+
+        // During Planning: banner visible, Swallow Reversal Plan button disabled, Straight Slash Plan button enabled
+        const sheetEl = fx.hero.sheet.element;
+        assert(sheetEl.querySelector(".pl-plan-banner"), "Planning banner shown on Actions tab");
+        const swallowBtn = sheetEl.querySelector(`[data-item-id="${swallow.id}"] [data-action="planMove"]`);
+        equal(swallowBtn?.disabled, true, "Swallow Reversal Plan button disabled at 60 Poise");
+
+        // Click Plan on Straight Slash, type note, click Lock In!
+        sheetEl.querySelector(`[data-item-id="${slash.id}"] [data-action="planMove"]`).click();
+        await until(() => sheetEl.querySelector(".pl-plan-picked")?.textContent?.includes("Straight Slash"));
+        const notes = sheetEl.querySelector("[data-plan-notes]");
+        notes.value = "on Bandit";
+        notes.dispatchEvent(new Event("input", { bubbles: true }));
+        sheetEl.querySelector('[data-action="lockInPlan"]').click();
+        await until(() => (combat.flags["painted-lands"]?.readyList?.length ?? 0) === 1);
+        await until(() => sheetEl.querySelector(".pl-plan-banner.is-ready")?.textContent?.includes("Straight Slash — on Bandit"));
+
+        // Unready clears readyList and puts selection back in draft
+        sheetEl.querySelector('[data-action="unreadyPlan"]').click();
+        await until(() => (combat.flags["painted-lands"]?.readyList?.length ?? 0) === 0);
+        await until(() => sheetEl.querySelector(".pl-plan-picked")?.textContent?.includes("Straight Slash"));
+
+        // Lock in again and GM clicks Reveal & Start -> turns begin & sheet shows Planned chip on Straight Slash!
+        sheetEl.querySelector('[data-action="lockInPlan"]').click();
+        await until(() => (combat.flags["painted-lands"]?.readyList?.length ?? 0) === 1);
+        await ui.combat.render({ force: true });
+        const revealBtn = await until(() => document.querySelector('#combat [data-pl-action="revealRound"]:not([disabled])'));
+        revealBtn.click();
+        await until(() => combat.phase === "turns" && sheetEl.querySelector(`[data-item-id="${slash.id}"].is-planned`));
+        assert(sheetEl.querySelector(`[data-item-id="${slash.id}"] [data-action="useMove"]`), "Plan flipped back to Use in Turn Order");
+    } finally {
+        await fx.cleanup();
+    }
+});
+
 test("plan selection matches sheet move sort order and disables ineligible moves by Poise req/cost", async () => {
     const fx = await fixture();
     try {

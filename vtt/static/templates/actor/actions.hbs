@@ -1,4 +1,44 @@
 <section class="tab pl-tab pl-actions-tab {{tab.cssClass}}" data-group="primary" data-tab="actions">
+  {{#if inPlanning}}
+  <div class="pl-plan-banner {{#if planShowLocked}}is-ready{{/if}}">
+    {{#if planShowLocked}}
+      <span class="pl-badge pl-badge-gain"><i class="fa-solid fa-check"></i> Round {{planRound}} Ready</span>
+      <span class="pl-plan-banner-text">{{planLockedText}}</span>
+      <button type="button" class="pl-btn-sm" data-action="unreadyPlan" title="Clear Ready state so you can change your plan">
+        <i class="fa-solid fa-xmark"></i> Unready
+      </button>
+    {{else}}
+      <span class="pl-badge pl-badge-warn">Round {{planRound}} Planning</span>
+      {{#if planDraftPreset}}
+      <span class="pl-plan-picked">
+        <strong>{{planDraftPreset}}</strong>
+        <a class="pl-plan-picked-clear" data-action="clearPlanDraft" title="Clear selected action"><i class="fa-solid fa-xmark"></i></a>
+      </span>
+      {{/if}}
+      <input
+        type="text"
+        class="pl-plan-notes-input"
+        data-plan-notes
+        value="{{planDraftNotes}}"
+        placeholder="{{#if planDraftPreset}}Optional notes / target...{{else}}Click Plan below, or type custom action...{{/if}}"
+      />
+      <button type="button" class="pl-btn-use" data-action="lockInPlan" {{#unless planCanLockIn}}disabled{{/unless}}>
+        <i class="fa-solid fa-check"></i> {{#if planIsReady}}Update Plan{{else}}Lock In{{/if}}
+      </button>
+      {{#if planIsReady}}
+      <button type="button" class="pl-btn-sm" data-action="unreadyPlan" title="Unready">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+      {{/if}}
+    {{/if}}
+  </div>
+  {{else if planRevealedText}}
+  <div class="pl-plan-banner is-revealed">
+    <span class="pl-badge pl-badge-gain">Round {{planRound}} Planned</span>
+    <span class="pl-plan-banner-text">{{planRevealedText}}</span>
+  </div>
+  {{/if}}
+
   <div class="pl-quick-skills">
     <span class="pl-section-kicker">Vagabond Checks</span>
     <div class="pl-pill-row">
@@ -28,11 +68,12 @@
         </h4>
         <div class="pl-move-list">
           {{#each group.moves as |m|}}
-          <div class="pl-move-row draggable {{#unless m.metPoise}}pl-move-locked{{/unless}}" data-item-id="{{m.id}}" {{#unless m.metPoise}}title="Unavailable: {{m.poiseIneligibleReason}}"{{/unless}}>
+          <div class="pl-move-row draggable {{#unless m.metPoise}}pl-move-locked{{/unless}} {{#if m.isSelectedPlan}}is-selected{{/if}} {{#if m.isLockedPlan}}is-planned{{/if}} {{#if m.isRevealedPlan}}is-planned{{/if}}" data-item-id="{{m.id}}" {{#unless m.metPoise}}title="Unavailable: {{m.poiseIneligibleReason}}"{{/unless}}>
             <div class="pl-move-main">
               <i class="fa-solid fa-grip-vertical pl-drag-handle" title="Drag to reorder"></i>
               <span class="pl-move-order">#{{m.order}}</span>
               <a class="pl-move-name" data-action="toggleMoveDetails" title="Click to inspect move details">{{m.name}}</a>
+              {{#if m.isRevealedPlan}}<span class="pl-chip pl-chip-accent">Planned</span>{{/if}}
               <span class="pl-move-summary">{{m.summary}}</span>
               <div class="pl-move-badges">
                 {{#if m.poiseRequirement}}
@@ -40,9 +81,20 @@
                 {{/if}}
                 <span class="pl-badge {{#if m.poisePositive}}pl-badge-gain{{else if m.poiseNegative}}pl-badge-cost{{/if}}" title="Poise Cost/Gain">{{m.poiseCostLabel}}</span>
               </div>
+              {{#if @root.inPlanning}}
+              <button
+                type="button"
+                class="pl-btn-plan {{#if m.isSelectedPlan}}is-selected{{/if}} {{#if m.isLockedPlan}}is-locked{{/if}}"
+                data-action="planMove"
+                {{#unless m.metPoise}}disabled title="Unavailable: {{m.poiseIneligibleReason}}"{{else}}title="Select {{m.name}} as your planned action"{{/unless}}
+              >
+                {{#if m.isLockedPlan}}<i class="fa-solid fa-check"></i> Planned{{else if m.isSelectedPlan}}Selected{{else}}Plan{{/if}}
+              </button>
+              {{else}}
               <button type="button" class="pl-btn-use" data-action="useMove" title="Execute {{m.name}} (Shift-click to skip dialog)">
                 Use
               </button>
+              {{/if}}
             </div>
             <div class="pl-move-expand" hidden>
               {{#if m.additionalRequirements.length}}
@@ -72,10 +124,11 @@
     </div>
     <div class="pl-move-list">
       {{#each spiritwrests as |sp|}}
-      <div class="pl-move-row" data-item-id="{{sp.id}}">
+      <div class="pl-move-row {{#if sp.isSelectedPlan}}is-selected{{/if}} {{#if sp.isLockedPlan}}is-planned{{/if}} {{#if sp.isRevealedPlan}}is-planned{{/if}}" data-item-id="{{sp.id}}">
         <div class="pl-move-main">
           <img class="pl-row-icon" src="{{sp.img}}" alt="" />
           <a class="pl-move-name" data-action="editItem">{{sp.name}}</a>
+          {{#if sp.isRevealedPlan}}<span class="pl-chip pl-chip-accent">Planned</span>{{/if}}
           <span class="pl-move-summary">
             {{#if sp.charged}}
               <span class="pl-badge pl-badge-gain">Charged{{#if sp.capturedSpirit}}: {{sp.capturedSpirit}}{{/if}}</span>
@@ -86,7 +139,13 @@
           </span>
           <div class="pl-row-actions">
             <button type="button" class="pl-btn-sm" data-action="chargeSpell" title="Capture a spirit into this spell">Charge</button>
+            {{#if @root.inPlanning}}
+            <button type="button" class="pl-btn-plan {{#if sp.isSelectedPlan}}is-selected{{/if}} {{#if sp.isLockedPlan}}is-locked{{/if}}" data-action="planSpell">
+              {{#if sp.isLockedPlan}}<i class="fa-solid fa-check"></i> Planned{{else if sp.isSelectedPlan}}Selected{{else}}Plan{{/if}}
+            </button>
+            {{else}}
             <button type="button" class="pl-btn-use" data-action="castSpell">Cast</button>
+            {{/if}}
           </div>
         </div>
       </div>
@@ -101,10 +160,10 @@
     </div>
     <div class="pl-basic-grid">
       {{#each basicActions as |act|}}
-      <button type="button" class="pl-basic-btn" data-action="useBasicAction" data-action-id="{{act.id}}" title="{{act.summary}}">
+      <button type="button" class="pl-basic-btn {{#if act.isSelectedPlan}}is-selected{{/if}} {{#if act.isLockedPlan}}is-planned{{/if}} {{#if act.isRevealedPlan}}is-planned{{/if}}" data-action="useBasicAction" data-action-id="{{act.id}}" title="{{#if @root.inPlanning}}Select {{act.name}} as your planned action{{else}}{{act.summary}}{{/if}}">
         <i class="{{act.icon}}"></i>
         <span>
-          <strong>{{act.name}}</strong>
+          <strong>{{act.name}}{{#if act.isRevealedPlan}} <span class="pl-chip pl-chip-accent">Planned</span>{{/if}}</strong>
           <small>{{act.summary}}</small>
         </span>
       </button>

@@ -25,6 +25,8 @@ export interface PlanSubmitPayload {
     name: string;
     poise: number;
     actionText: string;
+    /** Exact selected move/spell/basic-action label (for highlighting on the sheet). */
+    preset?: string;
     moveId?: string;
 }
 

@@ -26,6 +26,12 @@ export interface ReadyEntry {
     poise: number;
 }
 
+export interface RevealedPlanEntry {
+    combatantId: string;
+    actionText: string;
+    preset?: string;
+}
+
 interface StoredSecretPlan {
     combatId: string;
     round: number;
@@ -34,11 +40,12 @@ interface StoredSecretPlan {
     name: string;
     poise: number;
     actionText: string;
+    preset?: string;
     moveId?: string;
 }
 
 /** Local-client memory keyed by `${combatId}:${round}:${combatantId}` so players see their own locked-in text for the current round only. */
-const localSubmitted = new Map<string, string>();
+const localSubmitted = new Map<string, { actionText: string; preset?: string }>();
 function localKey(combatId: string, round: number, combatantId: string): string {
     return `${combatId}:${round}:${combatantId}`;
 }
@@ -70,15 +77,123 @@ export function readyListOf(combat: Combat): ReadyEntry[] {
     return Array.isArray(list) ? (list as ReadyEntry[]) : [];
 }
 
-/** Return the current user's own (or GM's) locked-in action text for a combatant in the given round, if any. */
-export function getOwnSubmittedPlan(combatId: string, round: number, combatantId: string): string {
+export function revealedPlansOf(combat: Combat): RevealedPlanEntry[] {
+    const flags = (combat.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+    const list = flags?.revealedPlans;
+    return Array.isArray(list) ? (list as RevealedPlanEntry[]) : [];
+}
+
+/** Return the current user's own (or GM's) locked-in plan for a combatant in the given round, if any. */
+export function getOwnSubmittedPlanEntry(
+    combatId: string,
+    round: number,
+    combatantId: string,
+): { actionText: string; preset?: string } | null {
     if (game.user?.isGM) {
         const hit = readGmPlans().find(
             (p) => p.combatId === combatId && p.round === round && p.combatantId === combatantId,
         );
-        if (hit) return hit.actionText;
+        if (hit) return { actionText: hit.actionText, preset: hit.preset };
     }
-    return localSubmitted.get(localKey(combatId, round, combatantId)) ?? "";
+    return localSubmitted.get(localKey(combatId, round, combatantId)) ?? null;
+}
+
+/** Return the current user's own (or GM's) locked-in action text for a combatant in the given round, if any. */
+export function getOwnSubmittedPlan(combatId: string, round: number, combatantId: string): string {
+    return getOwnSubmittedPlanEntry(combatId, round, combatantId)?.actionText ?? "";
+}
+
+/** Submit a combatant's secret plan for the current round (used by both the tracker popup and character sheet). */
+export async function submitCombatantPlan(
+    combat: PaintedLandsCombat,
+    combatant: Combatant.Implementation,
+    preset: string,
+    notes: string,
+): Promise<boolean> {
+    if (combat.phase === "between") {
+        ui.notifications?.warn(`Round ${combat.round} has ended — wait for the GM to open Round ${combat.round + 1} planning.`);
+        return false;
+    }
+    const actor = combatant.actor as Actor.Implementation | null;
+    if (!actor) return false;
+    const cleanPreset = preset.trim();
+    const cleanNotes = notes.trim();
+    const actionText =
+        cleanPreset && cleanNotes ? `${cleanPreset} — ${cleanNotes}` : cleanPreset || cleanNotes;
+    if (!actionText) {
+        ui.notifications?.warn("Choose a Move/Action or type a custom action first.");
+        return false;
+    }
+
+    const round = combat.round || 1;
+    localSubmitted.set(localKey(combat.id!, round, combatant.id!), {
+        actionText,
+        ...(cleanPreset ? { preset: cleanPreset } : {}),
+    });
+    await requestPlanSubmit({
+        combatId: combat.id!,
+        round,
+        combatantId: combatant.id!,
+        actorUuid: actor.uuid ?? "",
+        name: combatant.name ?? actor.name ?? "Combatant",
+        poise: (actor.system as unknown as CharacterModel).poise.value,
+        actionText,
+        ...(cleanPreset ? { preset: cleanPreset } : {}),
+    });
+    return true;
+}
+
+/** Clear a combatant's locked-in ready state for the current round. */
+export async function clearCombatantPlan(
+    combat: PaintedLandsCombat,
+    combatant: Combatant.Implementation,
+): Promise<void> {
+    const round = combat.round || 1;
+    localSubmitted.delete(localKey(combat.id!, round, combatant.id!));
+    await requestPlanClear({
+        combatId: combat.id!,
+        round,
+        combatantId: combatant.id!,
+    });
+}
+
+export interface ActorCombatPlanContext {
+    combat: PaintedLandsCombat;
+    combatant: Combatant.Implementation;
+    round: number;
+    phase: PaintedLandsCombat["phase"];
+    isReady: boolean;
+    lockedText: string;
+    lockedPreset: string;
+    revealedText: string;
+    revealedPreset: string;
+}
+
+/** Look up an actor's active combatant and blind-planning state for rendering on the Character Sheet. */
+export function getActorCombatPlanContext(actor: Actor.Implementation): ActorCombatPlanContext | null {
+    const combat = (game.combat ?? game.combats?.contents[0] ?? null) as PaintedLandsCombat | null;
+    if (!combat || !combat.started) return null;
+    const combatant = [...combat.combatants].find((c) => c.actor?.id === actor.id) as
+        | Combatant.Implementation
+        | undefined;
+    if (!combatant?.id) return null;
+
+    const round = combat.round || 1;
+    const isReady = readyListOf(combat).some((r) => r.combatantId === combatant.id);
+    const own = isReady ? getOwnSubmittedPlanEntry(combat.id!, round, combatant.id) : null;
+    const revealed = revealedPlansOf(combat).find((r) => r.combatantId === combatant.id) ?? null;
+
+    return {
+        combat,
+        combatant,
+        round,
+        phase: combat.phase,
+        isReady,
+        lockedText: own?.actionText ?? "",
+        lockedPreset: own?.preset ?? "",
+        revealedText: revealed?.actionText ?? "",
+        revealedPreset: revealed?.preset ?? "",
+    };
 }
 
 /** Serialize ALL GM-side plan mutations (record, clear, reveal, purge) so concurrent lock-ins and reveals never race. */
@@ -211,7 +326,19 @@ export function gmRevealRound(combat: PaintedLandsCombat): Promise<ChatMessage.I
 
         const remaining = allPlans.filter((p) => !(p.combatId === combat.id && p.round === round));
         await writeGmPlans(remaining);
-        await combat.update({ [`flags.${SYSTEM_ID}.readyList`]: [] } as never);
+        const existingRevealed = inPlanning ? [] : revealedPlansOf(combat);
+        const mergedRevealed = [
+            ...existingRevealed.filter((r) => !roundPlans.some((p) => p.combatantId === r.combatantId)),
+            ...roundPlans.map((p) => ({
+                combatantId: p.combatantId,
+                actionText: p.actionText,
+                ...(p.preset ? { preset: p.preset } : {}),
+            })),
+        ];
+        await combat.update({
+            [`flags.${SYSTEM_ID}.readyList`]: [],
+            [`flags.${SYSTEM_ID}.revealedPlans`]: mergedRevealed,
+        } as never);
         for (const p of roundPlans) localSubmitted.delete(localKey(combat.id!, round, p.combatantId));
 
         const msg = (await ChatMessage.create({ content: html } as never)) as ChatMessage.Implementation;
@@ -397,33 +524,9 @@ export async function openCombatantPlanDialog(
     if (!result || typeof result === "string") return;
 
     if (result.action === "clear") {
-        localSubmitted.delete(localKey(combat.id!, round, combatant.id!));
-        await requestPlanClear({
-            combatId: combat.id!,
-            round,
-            combatantId: combatant.id!,
-        });
+        await clearCombatantPlan(combat, combatant);
         return;
     }
 
-    const actionText =
-        result.preset && result.custom
-            ? `${result.preset} — ${result.custom}`
-            : result.preset || result.custom;
-
-    if (!actionText) {
-        ui.notifications?.warn("Choose a Move/Action or type a custom action first.");
-        return;
-    }
-
-    localSubmitted.set(localKey(combat.id!, round, combatant.id!), actionText);
-    await requestPlanSubmit({
-        combatId: combat.id!,
-        round,
-        combatantId: combatant.id!,
-        actorUuid: actor.uuid ?? "",
-        name: combatant.name ?? actor.name ?? "Combatant",
-        poise: (actor.system as unknown as CharacterModel).poise.value,
-        actionText,
-    });
+    await submitCombatantPlan(combat, combatant, result.preset, result.custom);
 }

@@ -269,6 +269,114 @@
 /*  Actions Tab                                 */
 /* -------------------------------------------- */
 
+.pl-plan-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    background: rgba(180, 90, 20, 0.16);
+    border: 1px solid #d97706;
+}
+
+.pl-plan-banner.is-ready,
+.pl-plan-banner.is-revealed {
+    background: rgba(33, 94, 47, 0.18);
+    border-color: var(--pl-green-bright);
+}
+
+.pl-plan-banner-text {
+    flex: 1;
+    min-width: 0;
+    font-weight: 600;
+    font-size: 0.86rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pl-plan-picked {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(180, 90, 20, 0.35);
+    border: 1px solid #d97706;
+    color: #fde68a;
+    font-size: 0.82rem;
+    flex: 0 0 auto;
+}
+
+.pl-plan-picked-clear {
+    color: inherit;
+    opacity: 0.75;
+    cursor: pointer;
+}
+
+.pl-plan-picked-clear:hover {
+    opacity: 1;
+}
+
+.pl-plan-notes-input {
+    flex: 1;
+    min-width: 120px;
+    height: 26px;
+    padding: 0 8px;
+    font-size: 0.82rem;
+}
+
+.pl-btn-plan {
+    height: 26px;
+    min-width: 56px;
+    padding: 0 10px;
+    font-size: 0.8rem;
+    font-weight: 700;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    background: rgba(180, 90, 20, 0.38);
+    border: 1px solid #d97706;
+    color: #fde68a;
+}
+
+.pl-btn-plan:hover:not(:disabled) {
+    background: rgba(217, 119, 6, 0.6);
+    color: #fff;
+}
+
+.pl-btn-plan.is-selected {
+    background: #b45309;
+    border-color: #fbbf24;
+    color: #fff;
+}
+
+.pl-btn-plan.is-locked {
+    background: var(--pl-green, #215e2f);
+    border-color: var(--pl-green-bright, #2e8442);
+    color: #fff;
+}
+
+.pl-btn-plan:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+}
+
+.pl-move-row.is-selected,
+.pl-basic-btn.is-selected {
+    border-color: #fbbf24;
+    background: rgba(180, 90, 20, 0.16);
+}
+
+.pl-move-row.is-planned,
+.pl-basic-btn.is-planned {
+    border-color: var(--pl-green-bright);
+    background: rgba(33, 94, 47, 0.16);
+}
+
 .pl-quick-skills {
     display: flex;
     flex-direction: column;

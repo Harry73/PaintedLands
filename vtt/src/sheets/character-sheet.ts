@@ -19,6 +19,11 @@ import {
     type VagabondSkillKey,
     type WeaponSkillKey,
 } from "../config.ts";
+import {
+    clearCombatantPlan,
+    getActorCombatPlanContext,
+    submitCombatantPlan,
+} from "../apps/blind-planning.ts";
 import type { CharacterModel } from "../data/actor.ts";
 import type { PaintedLandsEffectModel } from "../data/effect.ts";
 import type { EquipmentModel, MoveModel, SpellModel } from "../data/item.ts";
@@ -70,6 +75,11 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             useBasicAction: PaintedLandsCharacterSheet.#onUseBasicAction as ActionHandler,
             castSpell: PaintedLandsCharacterSheet.#onCastSpell as ActionHandler,
             chargeSpell: PaintedLandsCharacterSheet.#onChargeSpell as ActionHandler,
+            planMove: PaintedLandsCharacterSheet.#onPlanMove as ActionHandler,
+            planSpell: PaintedLandsCharacterSheet.#onPlanSpell as ActionHandler,
+            clearPlanDraft: PaintedLandsCharacterSheet.#onClearPlanDraft as ActionHandler,
+            lockInPlan: PaintedLandsCharacterSheet.#onLockInPlan as ActionHandler,
+            unreadyPlan: PaintedLandsCharacterSheet.#onUnreadyPlan as ActionHandler,
             adjustToken: PaintedLandsCharacterSheet.#onAdjustToken as ActionHandler,
             nudgePoise: PaintedLandsCharacterSheet.#onNudgePoise as ActionHandler,
             takeRest: PaintedLandsCharacterSheet.#onTakeRest as ActionHandler,
@@ -122,6 +132,23 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
     #dropTargetId: string | null = null;
     #dropBefore = true;
     #dragListenersBound = false;
+    #planDraft: { key: string; preset: string; notes: string; dirty: boolean } | null = null;
+
+    #draftKeyFor(combatId: string, round: number, combatantId: string): string {
+        return `${combatId}:${round}:${combatantId}`;
+    }
+
+    #syncDraftForContext(planCtx: ReturnType<typeof getActorCombatPlanContext>): { preset: string; notes: string; dirty: boolean } {
+        if (!planCtx || planCtx.phase !== "planning") {
+            this.#planDraft = null;
+            return { preset: "", notes: "", dirty: false };
+        }
+        const key = this.#draftKeyFor(planCtx.combat.id!, planCtx.round, planCtx.combatant.id!);
+        if (!this.#planDraft || this.#planDraft.key !== key) {
+            this.#planDraft = { key, preset: "", notes: "", dirty: false };
+        }
+        return this.#planDraft;
+    }
 
     #clearDropIndicators(): void {
         if (!this.element) return;
@@ -148,6 +175,28 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
                 if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
             });
             this.element.addEventListener("dragend", () => this.#resetDragState());
+        }
+
+        // Keep sheet Planning notes input synced to local draft state without triggering form submitOnChange.
+        const notesInput = this.element.querySelector<HTMLInputElement>("[data-plan-notes]");
+        if (notesInput) {
+            notesInput.addEventListener("change", (ev) => ev.stopPropagation());
+            notesInput.addEventListener("input", () => {
+                const planCtx = getActorCombatPlanContext(this.plActor as unknown as Actor.Implementation);
+                if (!planCtx || planCtx.phase !== "planning") return;
+                const draft = this.#syncDraftForContext(planCtx);
+                draft.notes = notesInput.value;
+                draft.dirty = true;
+                const lockBtn = this.element.querySelector<HTMLButtonElement>('[data-action="lockInPlan"]');
+                if (lockBtn) lockBtn.disabled = !draft.preset.trim() && !draft.notes.trim();
+            });
+            notesInput.addEventListener("keydown", (ev) => {
+                if (ev.key === "Enter") {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    void PaintedLandsCharacterSheet.#onLockInPlan.call(this);
+                }
+            });
         }
     }
 
@@ -243,13 +292,30 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             value: sys.skills.magic[key],
         }));
 
+        const planCtx = getActorCombatPlanContext(actor as unknown as Actor.Implementation);
+        const inPlanning = Boolean(planCtx && planCtx.phase === "planning");
+        const inTurns = Boolean(planCtx && planCtx.phase === "turns");
+        const draft = this.#syncDraftForContext(planCtx);
+        const hasPendingSwap = Boolean(inPlanning && planCtx?.isReady && draft.dirty && (draft.preset || draft.notes));
+        const showLockedSummary = Boolean(inPlanning && planCtx?.isReady && !hasPendingSwap);
+        const activeSelectedPreset = inPlanning
+            ? showLockedSummary
+                ? planCtx!.lockedPreset
+                : draft.preset
+            : "";
+        const revealedPreset = inTurns ? planCtx?.revealedPreset || planCtx?.revealedText || "" : "";
+
         // Moves sorted by user drag-and-drop `item.sort` (tiebreak rulebook `order`); equipped mainhand weapon's skill group comes first.
         const toMoveRow = (item: Item.Implementation) => {
             const ms = item.system as unknown as MoveModel;
             const poiseCheck = checkMovePoiseEligibility(ms, sys.poise.value);
+            const name = item.name ?? "Move";
+            const isLockedPlan = Boolean(showLockedSummary && planCtx?.lockedPreset === name);
+            const isSelectedPlan = Boolean(inPlanning && !showLockedSummary && draft.preset === name);
+            const isRevealedPlan = Boolean(inTurns && (revealedPreset === name || planCtx?.revealedText.startsWith(`${name} — `)));
             return {
                 id: item.id!,
-                name: item.name,
+                name,
                 img: item.img,
                 weaponSkill: ms.weaponSkill as WeaponSkillKey,
                 weaponLabel: WEAPON_SKILLS[ms.weaponSkill as WeaponSkillKey]?.label ?? ms.weaponSkill,
@@ -262,6 +328,9 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
                 poiseNegative: ms.poiseCost < 0,
                 metPoise: poiseCheck.eligible,
                 poiseIneligibleReason: poiseCheck.reason,
+                isLockedPlan,
+                isSelectedPlan,
+                isRevealedPlan,
                 summary: summarizeMove(ms),
                 additionalRequirements: ms.additionalRequirements,
                 effects: ms.effects,
@@ -286,6 +355,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             .filter((i) => i.type === "spell")
             .map((item) => {
                 const ss = item.system as unknown as SpellModel;
+                const planValue = `Cast ${item.name}`;
                 return {
                     id: item.id!,
                     name: item.name,
@@ -300,10 +370,24 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
                     spiritualRequirement: ss.spiritualRequirement,
                     options: ss.options,
                     description: ss.description,
+                    isLockedPlan: Boolean(showLockedSummary && planCtx?.lockedPreset === planValue),
+                    isSelectedPlan: Boolean(inPlanning && !showLockedSummary && draft.preset === planValue),
+                    isRevealedPlan: Boolean(
+                        inTurns && (revealedPreset === planValue || planCtx?.revealedText.startsWith(`${planValue} — `)),
+                    ),
                 };
             });
 
         const spiritwrests = ownedSpells.filter((s) => s.isSpiritwresting);
+
+        const basicActions = BASIC_ACTIONS.map((ba) => ({
+            ...ba,
+            isLockedPlan: Boolean(showLockedSummary && planCtx?.lockedPreset === ba.name),
+            isSelectedPlan: Boolean(inPlanning && !showLockedSummary && draft.preset === ba.name),
+            isRevealedPlan: Boolean(
+                inTurns && (revealedPreset === ba.name || planCtx?.revealedText.startsWith(`${ba.name} — `)),
+            ),
+        }));
 
         // Equipment grouped by slot in canonical order, showing empty slots too.
         const equipmentGroups = EQUIPMENT_SLOT_ORDER.map((slotKey) => {
@@ -384,6 +468,15 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             maxTokens: MAX_TOKENS,
             canAddToken: sys.totalTokens < MAX_TOKENS,
             hasCombat: Boolean(game.combat),
+            inPlanning,
+            planRound: planCtx?.round ?? 1,
+            planIsReady: Boolean(planCtx?.isReady),
+            planShowLocked: showLockedSummary,
+            planLockedText: planCtx?.lockedText || (planCtx?.isReady ? "Action locked in" : ""),
+            planDraftPreset: activeSelectedPreset,
+            planDraftNotes: draft.notes,
+            planCanLockIn: Boolean(draft.preset.trim() || draft.notes.trim()),
+            planRevealedText: inTurns ? planCtx?.revealedText ?? "" : "",
             combatLines: Object.entries(COMBAT_LINES).map(([key, label]) => ({ key, label })),
             effectiveArmorLabel: ARMOR_TIERS[sys.effectiveArmorTier]?.label ?? "No Armor",
             vagabondSkills,
@@ -393,7 +486,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             ownedMoves,
             ownedSpells,
             spiritwrests,
-            basicActions: BASIC_ACTIONS,
+            basicActions,
             equipmentGroups,
             actorEffects,
             equipmentEffects,
@@ -500,7 +593,89 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
     static async #onUseBasicAction(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
         const actionId = target.dataset.actionId;
         if (!actionId) return;
+        const planCtx = getActorCombatPlanContext(this.plActor as unknown as Actor.Implementation);
+        if (planCtx && planCtx.phase === "planning") {
+            const action = BASIC_ACTIONS.find((a) => a.id === actionId);
+            if (!action) return;
+            const draft = this.#syncDraftForContext(planCtx);
+            draft.preset = action.name;
+            draft.dirty = true;
+            void this.render({ parts: ["actions"] } as never);
+            return;
+        }
         await this.plActor.useBasicAction(actionId);
+    }
+
+    static #onPlanMove(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): void {
+        const planCtx = getActorCombatPlanContext(this.plActor as unknown as Actor.Implementation);
+        if (!planCtx || planCtx.phase !== "planning") return;
+        const id = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId ?? target.dataset.itemId;
+        const item = id ? this.plActor.items.get(id) : null;
+        if (!item) return;
+        const ms = item.system as unknown as MoveModel;
+        const check = checkMovePoiseEligibility(ms, this.plActor.plSystem.poise.value);
+        if (!check.eligible) {
+            ui.notifications?.warn(`${item.name} is unavailable (${check.reason}).`);
+            return;
+        }
+        const draft = this.#syncDraftForContext(planCtx);
+        draft.preset = item.name ?? "Move";
+        draft.dirty = true;
+        void this.render({ parts: ["actions"] } as never);
+    }
+
+    static #onPlanSpell(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): void {
+        const planCtx = getActorCombatPlanContext(this.plActor as unknown as Actor.Implementation);
+        if (!planCtx || planCtx.phase !== "planning") return;
+        const id = target.closest<HTMLElement>("[data-item-id]")?.dataset.itemId ?? target.dataset.itemId;
+        const item = id ? this.plActor.items.get(id) : null;
+        if (!item) return;
+        const draft = this.#syncDraftForContext(planCtx);
+        draft.preset = `Cast ${item.name}`;
+        draft.dirty = true;
+        void this.render({ parts: ["actions"] } as never);
+    }
+
+    static #onClearPlanDraft(this: PaintedLandsCharacterSheet): void {
+        const planCtx = getActorCombatPlanContext(this.plActor as unknown as Actor.Implementation);
+        if (!planCtx || planCtx.phase !== "planning") return;
+        const draft = this.#syncDraftForContext(planCtx);
+        draft.preset = "";
+        draft.dirty = true;
+        void this.render({ parts: ["actions"] } as never);
+    }
+
+    static async #onLockInPlan(this: PaintedLandsCharacterSheet): Promise<void> {
+        const planCtx = getActorCombatPlanContext(this.plActor as unknown as Actor.Implementation);
+        if (!planCtx || planCtx.phase !== "planning") return;
+        const draft = this.#syncDraftForContext(planCtx);
+        const notesInput = this.element?.querySelector<HTMLInputElement>("[data-plan-notes]");
+        const notes = notesInput ? notesInput.value : draft.notes;
+        const ok = await submitCombatantPlan(planCtx.combat, planCtx.combatant, draft.preset, notes);
+        if (ok) {
+            draft.notes = notes;
+            draft.dirty = false;
+            void this.render({ parts: ["actions"] } as never);
+        }
+    }
+
+    static async #onUnreadyPlan(this: PaintedLandsCharacterSheet): Promise<void> {
+        const planCtx = getActorCombatPlanContext(this.plActor as unknown as Actor.Implementation);
+        if (!planCtx || planCtx.phase !== "planning") return;
+        const draft = this.#syncDraftForContext(planCtx);
+        // Preserve previous locked selection in the draft so the player can tweak or switch easily.
+        if (planCtx.lockedPreset) {
+            draft.preset = planCtx.lockedPreset;
+            draft.notes = planCtx.lockedText.startsWith(`${planCtx.lockedPreset} — `)
+                ? planCtx.lockedText.slice(planCtx.lockedPreset.length + 3)
+                : "";
+        } else if (planCtx.lockedText) {
+            draft.preset = "";
+            draft.notes = planCtx.lockedText;
+        }
+        draft.dirty = true;
+        await clearCombatantPlan(planCtx.combat, planCtx.combatant);
+        void this.render({ parts: ["actions"] } as never);
     }
 
     static async #onCastSpell(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {

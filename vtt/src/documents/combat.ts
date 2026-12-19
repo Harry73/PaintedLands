@@ -246,6 +246,7 @@ export class PaintedLandsCombat extends Combat {
                 turn: null,
                 [`flags.${SYSTEM_ID}.phase`]: "between",
                 [`flags.${SYSTEM_ID}.readyList`]: [],
+                [`flags.${SYSTEM_ID}.revealedPlans`]: [],
             } as never);
         } finally {
             finishRoundInFlight.delete(this.id);
@@ -267,6 +268,7 @@ export class PaintedLandsCombat extends Combat {
             await this.update({
                 [`flags.${SYSTEM_ID}.phase`]: "planning",
                 [`flags.${SYSTEM_ID}.readyList`]: [],
+                [`flags.${SYSTEM_ID}.revealedPlans`]: [],
             } as never);
         }
         return super.nextRound();
@@ -409,6 +411,8 @@ export class PaintedLandsCombat extends Combat {
     /** Restore pre-combat Poise, clear combat tokens, and strip combat-end effects when combat ends. */
     protected override _onDelete(options: never, userId: string): void {
         super._onDelete(options, userId);
+        // Re-render open character sheets on all clients so Planning banners/buttons immediately flip back to Use.
+        this.updateCombatantActors();
         if (!this.started || userId !== game.user?.id) return;
         void (async () => {
             const seen = new Set<string>();
