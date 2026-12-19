@@ -314,7 +314,13 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
                     const mods: string[] = [];
                     if (eq.weaponCategory) mods.push(WEAPON_SKILLS[eq.weaponCategory as WeaponSkillKey]?.label ?? eq.weaponCategory);
                     if (eq.isShield) mods.push("Shield");
-                    if (eq.armorTier) mods.push(ARMOR_TIERS[eq.armorTier as keyof typeof ARMOR_TIERS]?.label ?? eq.armorTier);
+                    if (eq.armorTier && eq.armorTier in ARMOR_TIERS) {
+                        const t = ARMOR_TIERS[eq.armorTier as keyof typeof ARMOR_TIERS];
+                        const details = [`AC ${t.ac}`];
+                        if (t.damageReduction) details.push(`DR ${t.damageReduction}`);
+                        if (t.combatStartPoiseMod) details.push(`${t.combatStartPoiseMod} Start Poise`);
+                        mods.push(`${t.label} (${details.join(" · ")})`);
+                    }
                     if (eq.acMod) mods.push(`${eq.acMod > 0 ? "+" : ""}${eq.acMod} AC`);
                     if (eq.damageReduction) mods.push(`DR ${eq.damageReduction}`);
                     if (eq.combatStartPoiseMod) mods.push(`${eq.combatStartPoiseMod > 0 ? "+" : ""}${eq.combatStartPoiseMod} Start Poise`);
@@ -378,7 +384,6 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             maxTokens: MAX_TOKENS,
             canAddToken: sys.totalTokens < MAX_TOKENS,
             hasCombat: Boolean(game.combat),
-            armorTiers: Object.entries(ARMOR_TIERS).map(([key, v]) => ({ key, label: `${v.label} (AC ${v.ac})` })),
             combatLines: Object.entries(COMBAT_LINES).map(([key, label]) => ({ key, label })),
             effectiveArmorLabel: ARMOR_TIERS[sys.effectiveArmorTier]?.label ?? "No Armor",
             vagabondSkills,

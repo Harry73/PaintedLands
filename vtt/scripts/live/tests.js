@@ -44,7 +44,6 @@ async function fixture() {
         system: {
             health: { value: 40, max: 40 },
             poise: { value: 60 },
-            armorTier: "none",
             skills: { vagabond: { vigor: 5, finesse: 4, intellect: 4, judgment: 3, allure: 3, edge: 2 } },
         },
     });
@@ -54,7 +53,6 @@ async function fixture() {
         system: {
             health: { value: 30, max: 30 },
             poise: { value: 45 },
-            armorTier: "none",
         },
     });
 
@@ -203,7 +201,10 @@ test("poise clamps to [0, 100] across moves, recovery, combat start, and round r
         await until(() => fx.hero.system.poise.value === 90);
 
         // Lower clamp: Heavy Armor (-15 start Poise) from 10 -> 0, restored to 10 on combat end
-        await fx.hero.update({ "system.poise.value": 10, "system.armorTier": "heavy" });
+        await fx.hero.update({ "system.poise.value": 10 });
+        await fx.hero.createEmbeddedDocuments("Item", [
+            { name: "Heavy Armor", type: "equipment", system: { slot: "armor", equipped: true, armorTier: "heavy" } },
+        ]);
         const combat = await fx.createCombat();
         await combat.createEmbeddedDocuments("Combatant", [{ tokenId: fx.heroToken.id, actorId: fx.hero.id, sceneId: fx.scene.id }]);
         await combat.startCombat();
@@ -418,8 +419,11 @@ test("combat lifecycle: Planning phase before turns, Bleed timing, Poise reversa
             await Actor.create({
                 name: "Late Knight",
                 type: "character",
-                system: { poise: { value: 50 }, armorTier: "light" },
-                items: [{ name: "Shield", type: "equipment", system: { slot: "offhand", equipped: true, isShield: true, combatStartArmorTokens: 1 } }],
+                system: { poise: { value: 50 } },
+                items: [
+                    { name: "Light Armor", type: "equipment", system: { slot: "armor", equipped: true, armorTier: "light" } },
+                    { name: "Shield", type: "equipment", system: { slot: "offhand", equipped: true, isShield: true, combatStartArmorTokens: 1 } },
+                ],
             }),
         );
         const [cLate] = await combat.createEmbeddedDocuments("Combatant", [{ actorId: late.id }]);
@@ -436,13 +440,16 @@ test("combat lifecycle: Planning phase before turns, Bleed timing, Poise reversa
     }
 });
 
-test("heavy armor (via Base Armor & Item): +2 AC (8), -15 start Poise, and -2 hit DR", async () => {
+test("heavy armor (equipped item): +2 AC (8), -15 start Poise, and -2 hit DR", async () => {
     const fx = await fixture();
     try {
-        await fx.hero.update({ "system.armorTier": "heavy", "system.poise.value": 50, "system.health.value": 40 });
-        equal(fx.hero.system.ac, 8, "Base Heavy Armor gives AC 8");
-        equal(fx.hero.system.damageReduction, 2, "Base Heavy Armor gives DR 2");
-        equal(fx.hero.system.combatStartPoiseMod, -15, "Base Heavy Armor gives -15 start Poise");
+        await fx.hero.update({ "system.poise.value": 50, "system.health.value": 40 });
+        await fx.hero.createEmbeddedDocuments("Item", [
+            { name: "Heavy Armor", type: "equipment", system: { slot: "armor", equipped: true, armorTier: "heavy" } },
+        ]);
+        equal(fx.hero.system.ac, 8, "Heavy Armor gives AC 8");
+        equal(fx.hero.system.damageReduction, 2, "Heavy Armor gives DR 2");
+        equal(fx.hero.system.combatStartPoiseMod, -15, "Heavy Armor gives -15 start Poise");
 
         const combat = await fx.createCombat();
         const [cHero] = await combat.createEmbeddedDocuments("Combatant", [
@@ -477,7 +484,7 @@ test("heavy armor (via Base Armor & Item): +2 AC (8), -15 start Poise, and -2 hi
 test("shield & light armor: +1 Armor Token and -10 Poise at combat start", async () => {
     const fx = await fixture();
     try {
-        await fx.hero.update({ "system.armorTier": "none", "system.poise.value": 50 });
+        await fx.hero.update({ "system.poise.value": 50 });
         await fx.hero.createEmbeddedDocuments("Item", [
             {
                 name: "Light Armor",

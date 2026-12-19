@@ -142,13 +142,20 @@ try {
         assert.equal(sys.wieldingShield, true);
         assert.equal(sys.dualWielding, false);
 
-        // Base Armor selector alone (without armor Item) must also apply Heavy Armor DR 2 & -15 Start Poise
-        const npc = makeActor({ armorTier: "heavy" });
-        npc.system.prepareBaseData();
-        npc.system.prepareDerivedData();
-        assert.equal(npc.system.ac, 8, "Base Heavy Armor gives AC 8");
-        assert.equal(npc.system.damageReduction, 2, "Base Heavy Armor gives DR 2");
-        assert.equal(npc.system.combatStartPoiseMod, -15, "Base Heavy Armor gives -15 Start Poise");
+        // Equipped Heavy Armor item supplies AC 8, DR 2, and -15 Start Poise
+        const heavyActor = makeActor();
+        heavyActor.items.push(
+            makeItem(heavyActor, "Heavy Armor", "equipment", EquipmentModel, {
+                slot: "armor",
+                armorTier: "heavy",
+                equipped: true,
+            }),
+        );
+        heavyActor.system.prepareBaseData();
+        heavyActor.system.prepareDerivedData();
+        assert.equal(heavyActor.system.ac, 8, "Equipped Heavy Armor gives AC 8");
+        assert.equal(heavyActor.system.damageReduction, 2, "Equipped Heavy Armor gives DR 2");
+        assert.equal(heavyActor.system.combatStartPoiseMod, -15, "Equipped Heavy Armor gives -15 Start Poise");
 
         // Equipment ActiveEffect suppression check
         const unequippedItem = actor.items.find((i: any) => i.name.includes("stashed"));

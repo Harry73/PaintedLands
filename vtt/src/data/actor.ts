@@ -40,11 +40,6 @@ function defineCharacterSchema() {
                 initial: null,
             }),
         }),
-        armorTier: new fields.StringField({
-            required: true,
-            choices: Object.keys(ARMOR_TIERS) as ArmorTierKey[],
-            initial: "none",
-        }),
         tokens: new fields.SchemaField({
             accuracy: new fields.NumberField({
                 required: true,
@@ -212,7 +207,7 @@ export class CharacterModel extends foundry.abstract.TypeDataModel<
             }
         }
 
-        this.effectiveArmorTier = armorFromItem ?? (this.armorTier as ArmorTierKey);
+        this.effectiveArmorTier = armorFromItem ?? "none";
         const tierSpec = ARMOR_TIERS[this.effectiveArmorTier] ?? ARMOR_TIERS.none;
         this.ac = tierSpec.ac + equipAc + this.bonuses.ac;
         this.attackBonus = equipAttack + this.bonuses.attack;

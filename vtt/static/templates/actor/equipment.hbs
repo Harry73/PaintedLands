@@ -1,13 +1,6 @@
 <section class="tab pl-tab pl-equipment-tab {{tab.cssClass}}" data-group="primary" data-tab="equipment">
   <div class="pl-section-head">
-    <label class="pl-inline-field">
-      <span>Base Armor (when no armor item equipped)</span>
-      <select name="system.armorTier">
-        {{#each armorTiers as |tier|}}
-        <option value="{{tier.key}}" {{#if (eq ../system.armorTier tier.key)}}selected{{/if}}>{{tier.label}}</option>
-        {{/each}}
-      </select>
-    </label>
+    <h3>Equipment</h3>
     <div class="pl-row-actions">
       <button type="button" class="pl-btn-sm" data-action="openCompendium" data-pack="equipment">
         <i class="fa-solid fa-shield"></i> Sample Gear
