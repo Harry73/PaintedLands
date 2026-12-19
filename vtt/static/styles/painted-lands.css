@@ -303,10 +303,45 @@
 }
 
 .pl-move-row {
+    position: relative;
     border: 1px solid var(--pl-border);
     border-radius: 5px;
     background: var(--pl-surface);
     padding: 5px 8px;
+}
+
+.pl-move-row.pl-dragging,
+tr.draggable.pl-dragging {
+    opacity: 0.45;
+}
+
+.pl-move-row.pl-drop-before::before,
+.pl-move-row.pl-drop-after::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: #fbbf24;
+    border-radius: 2px;
+    box-shadow: 0 0 4px rgba(251, 191, 36, 0.7);
+    pointer-events: none;
+}
+
+.pl-move-row.pl-drop-before::before {
+    top: -4px;
+}
+
+.pl-move-row.pl-drop-after::after {
+    bottom: -4px;
+}
+
+tr.draggable.pl-drop-before td {
+    box-shadow: inset 0 2px 0 0 #fbbf24;
+}
+
+tr.draggable.pl-drop-after td {
+    box-shadow: inset 0 -2px 0 0 #fbbf24;
 }
 
 .pl-move-row.pl-move-locked {

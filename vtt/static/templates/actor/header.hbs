@@ -40,13 +40,13 @@
         <span class="pl-vital-label">Tokens ({{system.totalTokens}}/{{maxTokens}})</span>
         <div class="pl-token-controls">
           <span class="pl-token-pill">
-            <span class="pl-token-name">Acc</span>
+            <span class="pl-token-name">Accuracy</span>
             <button type="button" class="pl-nudge" data-action="adjustToken" data-token-kind="accuracy" data-delta="-1" {{#if (eq system.tokens.accuracy 0)}}disabled{{/if}}>−</button>
             <strong>{{system.tokens.accuracy}}</strong>
             <button type="button" class="pl-nudge" data-action="adjustToken" data-token-kind="accuracy" data-delta="1" {{#unless canAddToken}}disabled{{/unless}}>+</button>
           </span>
           <span class="pl-token-pill">
-            <span class="pl-token-name">Arm</span>
+            <span class="pl-token-name">Armor</span>
             <button type="button" class="pl-nudge" data-action="adjustToken" data-token-kind="armor" data-delta="-1" {{#if (eq system.tokens.armor 0)}}disabled{{/if}}>−</button>
             <strong>{{system.tokens.armor}}</strong>
             <button type="button" class="pl-nudge" data-action="adjustToken" data-token-kind="armor" data-delta="1" {{#unless canAddToken}}disabled{{/unless}}>+</button>

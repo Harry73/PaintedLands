@@ -117,6 +117,108 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
         return this.document as unknown as PaintedLandsActor;
     }
 
+    #draggingItemId: string | null = null;
+    #draggingMoveSkill: string | null = null;
+    #dropTargetId: string | null = null;
+    #dropBefore = true;
+    #dragListenersBound = false;
+
+    #clearDropIndicators(): void {
+        if (!this.element) return;
+        for (const el of this.element.querySelectorAll(".pl-drop-before, .pl-drop-after, .pl-dragging")) {
+            el.classList.remove("pl-drop-before", "pl-drop-after", "pl-dragging");
+        }
+    }
+
+    #resetDragState(): void {
+        this.#clearDropIndicators();
+        this.#draggingItemId = null;
+        this.#draggingMoveSkill = null;
+        this.#dropTargetId = null;
+        this.#dropBefore = true;
+    }
+
+    protected override async _onRender(context: never, options: never): Promise<void> {
+        await super._onRender(context, options);
+        if (!this.#dragListenersBound) {
+            this.#dragListenersBound = true;
+            // Prevent Chromium/Windows from flashing the "no-drop" cursor as drag crosses child element boundaries.
+            this.element.addEventListener("dragenter", (event: DragEvent) => {
+                event.preventDefault();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+            });
+            this.element.addEventListener("dragend", () => this.#resetDragState());
+        }
+    }
+
+    protected override async _onDragStart(event: DragEvent): Promise<void> {
+        await super._onDragStart(event);
+        const el = event.currentTarget as HTMLElement | null;
+        const itemId = el?.dataset.itemId ?? null;
+        const item = itemId ? this.plActor.items.get(itemId) : null;
+        this.#draggingItemId = item?.id ?? null;
+        this.#draggingMoveSkill =
+            item?.type === "move" ? ((item.system as unknown as MoveModel).weaponSkill ?? null) : null;
+        if (event.dataTransfer) event.dataTransfer.effectAllowed = "copyMove";
+        el?.classList.add("pl-dragging");
+    }
+
+    protected override _onDragOver(event: DragEvent): void {
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+        if (!this.#draggingItemId) return;
+
+        const targetEl = event.target as HTMLElement | null;
+        let row = targetEl?.closest<HTMLElement>(".pl-move-row[data-item-id], tr.draggable[data-item-id]") ?? null;
+
+        // If the pointer is in the gap between rows inside a move list, snap to the nearest row so the line never flickers.
+        if (!row) {
+            const list = targetEl?.closest<HTMLElement>(".pl-move-list");
+            if (list) {
+                let best: { el: HTMLElement; dist: number } | null = null;
+                for (const candidate of list.querySelectorAll<HTMLElement>(".pl-move-row[data-item-id]")) {
+                    const rect = candidate.getBoundingClientRect();
+                    const mid = rect.top + rect.height / 2;
+                    const dist = Math.abs(event.clientY - mid);
+                    if (!best || dist < best.dist) best = { el: candidate, dist };
+                }
+                row = best?.el ?? null;
+            }
+        }
+
+        for (const el of this.element.querySelectorAll(".pl-drop-before, .pl-drop-after")) {
+            el.classList.remove("pl-drop-before", "pl-drop-after");
+        }
+        if (!row) {
+            this.#dropTargetId = null;
+            return;
+        }
+
+        const candidateId = row.dataset.itemId ?? null;
+        if (!candidateId || candidateId === this.#draggingItemId) {
+            this.#dropTargetId = null;
+            return;
+        }
+        const candidate = this.plActor.items.get(candidateId);
+        if (!candidate || candidate.type !== "move") {
+            this.#dropTargetId = null;
+            return;
+        }
+        if (row.closest(".pl-move-group") && this.#draggingMoveSkill) {
+            const candSkill = (candidate.system as unknown as MoveModel).weaponSkill;
+            if (candSkill !== this.#draggingMoveSkill) {
+                this.#dropTargetId = null;
+                return;
+            }
+        }
+
+        const rect = row.getBoundingClientRect();
+        const before = event.clientY < rect.top + rect.height / 2;
+        this.#dropTargetId = candidateId;
+        this.#dropBefore = before;
+        row.classList.add(before ? "pl-drop-before" : "pl-drop-after");
+    }
+
     protected override async _prepareContext(options: never): Promise<never> {
         const context = (await super._prepareContext(options)) as unknown as Record<string, unknown>;
         const actor = this.plActor;
@@ -330,18 +432,47 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
         return super._onDropItem(event, item);
     }
 
-    /** Guard drag-and-drop sorting so moves only sort against sibling move rows (and within their skill group on Actions). */
+    /** Sort sibling move rows using the exact horizontal drop-indicator position (before/after). */
     protected override _onSortItem(event: DragEvent, item: Item.Implementation): Promise<Item.Implementation[]> | void {
-        const dropTarget = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-item-id]");
-        const targetId = dropTarget?.dataset.itemId;
-        const target = targetId ? this.plActor.items.get(targetId) : null;
-        if (!target || target.type !== item.type) return;
-        if (item.type === "move" && dropTarget?.closest(".pl-move-group")) {
-            const srcSkill = (item.system as unknown as MoveModel).weaponSkill;
+        const directTarget = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-item-id]");
+        const targetId = this.#dropTargetId ?? directTarget?.dataset.itemId ?? null;
+        const sortBefore = this.#dropTargetId ? this.#dropBefore : undefined;
+        const targetEl =
+            (targetId ? this.element.querySelector<HTMLElement>(`.tab.active [data-item-id="${targetId}"]`) : null) ??
+            directTarget;
+        this.#resetDragState();
+
+        if (!targetId || !targetEl || targetId === item.id) return;
+        const source = this.plActor.items.get(item.id!);
+        const target = this.plActor.items.get(targetId);
+        if (!source || !target || target.type !== source.type) return;
+        if (source.type === "move" && targetEl.closest(".pl-move-group")) {
+            const srcSkill = (source.system as unknown as MoveModel).weaponSkill;
             const tgtSkill = (target.system as unknown as MoveModel).weaponSkill;
             if (srcSkill !== tgtSkill) return;
         }
-        return super._onSortItem(event, item);
+
+        const siblings: Item.Implementation[] = [];
+        const container = targetEl.parentElement;
+        if (!container) return;
+        for (const child of container.children) {
+            const sid = (child as HTMLElement).dataset?.itemId;
+            if (sid && sid !== source.id) {
+                const sib = this.plActor.items.get(sid);
+                if (sib) siblings.push(sib as Item.Implementation);
+            }
+        }
+
+        const sortUpdates = foundry.utils.performIntegerSort(source as never, {
+            target: target as never,
+            siblings: siblings as never,
+            ...(sortBefore !== undefined ? { sortBefore } : {}),
+        });
+        const updateData = sortUpdates.map((u) => ({
+            ...(u.update as Record<string, unknown>),
+            _id: (u.target as unknown as { _id: string })._id,
+        }));
+        return this.plActor.updateEmbeddedDocuments("Item", updateData as never) as unknown as Promise<Item.Implementation[]>;
     }
 
     /* -------------------------------------------- */
