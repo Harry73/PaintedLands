@@ -538,6 +538,37 @@ test("character tokens display red Health (bar1) and blue Poise (bar2) bars", as
     }
 });
 
+test("one-shot next-attack buffs (+1D) apply automatically, appear in EffectsPanel, consume on attack, and restore on Undo", async () => {
+    const fx = await fixture();
+    try {
+        const fullDraw = await addFromPack(fx.hero, "moves", "Full Draw"); // Your next attack has +1D damage
+        const slash = await addFromPack(fx.hero, "moves", "Straight Slash"); // base 1d6
+
+        // 1. Execute Full Draw -> grants ActiveEffect (+1D) that shows up on actor & top-right EffectsPanel
+        const buffCard = await fx.hero.useMove(fullDraw, { skipDialog: true });
+        await until(() => fx.hero.effects.size === 1 && fx.hero.system.damageDiceBonus === 1);
+        fx.heroToken.control({ releaseOthers: true });
+        await until(() => document.querySelector('#painted-lands-effects-panel .pl-effect-icon'));
+
+        // 2. Execute Straight Slash -> automatically rolls 2d6 (1d6 + 1D) AND consumes Full Draw!
+        const atkCard = await fx.hero.useMove(slash, { skipDialog: true });
+        equal(atkCard.flags["painted-lands"].moveCard.damageFormula, "2d6", "Full Draw boosted 1d6 -> 2d6");
+        await until(() => fx.hero.effects.size === 0 && fx.hero.system.damageDiceBonus === 0);
+
+        // 3. Undo the attack -> restores the consumed Full Draw (+1D) buff!
+        await until(() => document.querySelector(`.chat-message[data-message-id="${atkCard.id}"] [data-card-action="undo"]`));
+        clickCard(atkCard, "undo");
+        await until(() => fx.hero.effects.size === 1 && fx.hero.system.damageDiceBonus === 1);
+
+        // 4. Undo Full Draw -> removes the buff!
+        await until(() => document.querySelector(`.chat-message[data-message-id="${buffCard.id}"] [data-card-action="undo"]`));
+        clickCard(buffCard, "undo");
+        await until(() => fx.hero.effects.size === 0 && fx.hero.system.damageDiceBonus === 0);
+    } finally {
+        await fx.cleanup();
+    }
+});
+
 test("plan selection matches sheet move sort order and disables ineligible moves by Poise req/cost", async () => {
     const fx = await fixture();
     try {

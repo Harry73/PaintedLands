@@ -202,6 +202,11 @@ try {
         assert.equal(dice.matchCritRule(rules, 10, 1, true)?.multiplier, 2);
         assert.equal(dice.matchCritRule(rules, 10, 2, true)?.instantKill, true);
 
+        // Focus crit-range expansion lowers the minimum crit threshold by 1 (11-12 -> 10-11-12)
+        const expanded = dice.expandCritRules(rules, 1);
+        assert.deepEqual(expanded[0].rolls, [10, 11]);
+        assert.equal(dice.matchCritRule(expanded, 10, 0, false)?.multiplier, 2);
+
         assert.equal(dice.rerollPoiseCost(0), 5);
         assert.equal(dice.rerollPoiseCost(1), 10);
         assert.equal(dice.rerollPoiseCost(2), 15);
@@ -312,6 +317,29 @@ try {
                 `${key} must keep its conditional crit text in notes`,
             );
         }
+
+        // All 11 unconditional "next attack" / "next move" buffs & debuffs parse cleanly
+        assert.deepEqual(byName.get("axes/Sharpen").automation.nextAttackEffects[0], {
+            target: "self",
+            damageDice: 1,
+            badge: "+1D",
+            summary: "Your next attack gains +1D damage",
+        });
+        assert.equal(byName.get("axes/Death's Edge").automation.nextAttackEffects[0]?.damageDice, 2);
+        assert.equal(byName.get("ranged/Full Draw").automation.nextAttackEffects[0]?.damageDice, 1);
+        assert.equal(byName.get("shortblades/Ready For The Kill").automation.nextAttackEffects[0]?.damageDice, 1);
+        assert.equal(byName.get("shortblades/Sharpen").automation.nextAttackEffects[0]?.damageDice, 1);
+        assert.equal(byName.get("shortblades/Sharpen").automation.nextAttackEffects[0]?.critBonusDamageDice, 1);
+        assert.equal(byName.get("shortblades/Stiletto").automation.nextAttackEffects[0]?.damageDice, 2);
+        assert.equal(byName.get("shortblades/Stiletto").automation.nextAttackEffects[0]?.critBonusDamageDice, 1);
+        assert.equal(byName.get("shortblades/Focus").automation.nextAttackEffects[0]?.critRangeExpand, 1);
+        assert.equal(byName.get("polearms/Weakening Thrust").automation.nextAttackEffects[0]?.target, "target");
+        assert.equal(byName.get("polearms/Weakening Thrust").automation.nextAttackEffects[0]?.damageDice, -1);
+        assert.equal(byName.get("ranged/Weakening Shot").automation.nextAttackEffects[0]?.damageDice, -1);
+        assert.equal(byName.get("polearms/Pinning Thrust").automation.nextAttackEffects[0]?.attackMod, -1);
+        assert.equal(byName.get("polearms/Entrenched Thrust").automation.nextAttackEffects[0]?.attackMod, -1);
+        // Conditional next-attack debuff (Backup Shot) must stay in notes rather than firing unconditionally
+        assert.equal(byName.get("ranged/Backup Shot").automation.nextAttackEffects.length, 0);
 
         // SpellModel sanity check
         const sp = makeItem(actor, "Spiritbolt", "spell", SpellModel, {

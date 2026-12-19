@@ -7,15 +7,19 @@ import { SYSTEM_ID, WEAPON_SKILLS, type WeaponSkillKey } from "../config.ts";
 import { esc, extractDice, renderDiceChips, signed, type DieDisplay } from "../chat/html.ts";
 import type { UndoRecord } from "../chat/undo.ts";
 import type { CharacterModel } from "../data/actor.ts";
+import type { PaintedLandsEffectModel } from "../data/effect.ts";
 import type { MoveModel } from "../data/item.ts";
+import { deleteExisting } from "../documents/delete-existing.ts";
+import { buildNextAttackEffectData } from "../effects/apply.ts";
 import {
     attackDiceFormula,
     clampPoise,
     computeDamageTotal,
+    expandCritRules,
     matchCritRule,
     type AdvMode,
 } from "../rules/dice.ts";
-import type { CritRule } from "../rules/move-parser.ts";
+import type { CritRule, NextAttackEffectSpec } from "../rules/move-parser.ts";
 import { checkMovePoiseEligibility } from "../rules/moves.ts";
 import { applyTokenDelta } from "../rules/tokens.ts";
 
@@ -44,6 +48,9 @@ export interface MoveCardState {
     critRules: CritRule[];
     bonusCritDamage: number;
     bonusCritDice: DieDisplay[];
+    /** Extra damage dice from buffs like Shortblades Sharpen/Stiletto if a post-roll Accuracy Token pushes into a crit. */
+    pendingCritBonusDice?: number;
+    damageDieFaces?: number;
     critHealResult?: number;
     d6Result?: number;
     d6StunTriggered?: boolean;
@@ -52,6 +59,12 @@ export interface MoveCardState {
     poiseDamage: number;
     bleedFormula: string;
     tokensGainedText: string;
+    /** One-shot buffs/debuffs granted to self by this move (displayed as buff tags). */
+    grantedEffects?: string[];
+    /** One-shot next-attack effects consumed by this attack roll. */
+    consumedEffects?: string[];
+    /** One-shot next-attack debuffs inflicted on hit targets via Apply. */
+    targetNextAttackEffects?: NextAttackEffectSpec[];
     maneuver: string;
     aoe: string;
     positionalNote: string;
@@ -189,8 +202,13 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
 
     const tags: string[] = [];
     if (state.tokensGainedText) tags.push(`<span class="pl-tag pl-tag-buff">${esc(state.tokensGainedText)}</span>`);
+    for (const g of state.grantedEffects ?? []) tags.push(`<span class="pl-tag pl-tag-buff">${esc(g)}</span>`);
+    for (const c of state.consumedEffects ?? []) tags.push(`<span class="pl-tag">Used: ${esc(c)}</span>`);
     if (totalPoiseDmg > 0) tags.push(`<span class="pl-tag pl-tag-cond">Target −${totalPoiseDmg} Poise</span>`);
     if (state.bleedFormula) tags.push(`<span class="pl-tag pl-tag-cond">Bleed ${esc(state.bleedFormula)}</span>`);
+    for (const t of state.targetNextAttackEffects ?? []) {
+        tags.push(`<span class="pl-tag pl-tag-cond">Target Next Attack: ${esc(t.badge)}</span>`);
+    }
     if (stuns) tags.push(`<span class="pl-tag pl-tag-cond">Stunned</span>`);
     if (state.maneuver) tags.push(`<span class="pl-tag">${esc(state.maneuver)}</span>`);
     if (state.aoe) tags.push(`<span class="pl-tag">${esc(state.aoe)}</span>`);
@@ -207,7 +225,13 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
     ];
 
     const hasApplicableEffect = Boolean(
-        state.isAttack || state.damageFormula || instantKill || totalPoiseDmg > 0 || state.bleedFormula || stuns,
+        state.isAttack ||
+            state.damageFormula ||
+            instantKill ||
+            totalPoiseDmg > 0 ||
+            state.bleedFormula ||
+            stuns ||
+            (state.targetNextAttackEffects?.length ?? 0) > 0,
     );
 
     return `
@@ -266,6 +290,16 @@ export async function promptAndUseMove(
     const auto = move.automation;
 
     const poiseCheck = checkMovePoiseEligibility(move, actorSys.poise.value);
+    const activeNextAttackEffects = auto.isAttack
+        ? [...actor.effects].filter(
+              (e) => e.active && (e.system as unknown as PaintedLandsEffectModel).consumeOnAttack,
+          )
+        : [];
+    const nextAttackHint = activeNextAttackEffects.length
+        ? `<div class="pl-dialog-hint"><i class="fa-solid fa-bolt"></i> Applying &amp; consuming: <strong>${activeNextAttackEffects
+              .map((e) => esc(e.name))
+              .join(", ")}</strong></div>`
+        : "";
 
     let input: MoveRollInput = {
         mode: "neutral",
@@ -325,6 +359,7 @@ export async function promptAndUseMove(
         const content = `
             <div class="pl-dialog">
                 ${poiseWarn}
+                ${nextAttackHint}
                 ${posHint}
                 ${reqList}
                 ${attackFields}
@@ -381,6 +416,24 @@ export async function executeMove(
     const auto = move.automation;
     const rolls: Roll[] = [];
 
+    // Collect active one-shot next-attack effects before rolling (only consumed on Attack moves).
+    let critBonusDamageDice = 0;
+    let critRangeExpand = 0;
+    const consumedEffectDocs: ActiveEffect.Implementation[] = [];
+    if (auto.isAttack) {
+        for (const eff of actor.allApplicableEffects()) {
+            if (!eff.active) continue;
+            const es = eff.system as unknown as PaintedLandsEffectModel;
+            critBonusDamageDice += es.critBonusDamageDice || 0;
+            critRangeExpand += es.critRangeExpand || 0;
+            if (es.consumeOnAttack && (eff.parent as unknown) === actor && eff.id) {
+                consumedEffectDocs.push(eff as ActiveEffect.Implementation);
+            }
+        }
+    }
+
+    const effectiveCritRules = expandCritRules(auto.critRules, critRangeExpand);
+
     // 1. Attack Roll
     let naturalRoll = 0;
     let attackDice: DieDisplay[] = [];
@@ -393,10 +446,15 @@ export async function executeMove(
     }
 
     // 2. Check natural-roll crit
-    const crit = auto.isAttack ? matchCritRule(auto.critRules, naturalRoll, 0, false) : null;
+    const crit = auto.isAttack ? matchCritRule(effectiveCritRules, naturalRoll, 0, false) : null;
 
-    // 3. Damage Roll
-    const adjustedFormula = adjustDamageDice(auto.damageFormula, actorSys.damageDiceBonus);
+    // 3. Damage Roll (includes damageDiceBonus + critBonusDamageDice if already critting)
+    const totalDiceMod = actorSys.damageDiceBonus + (crit ? critBonusDamageDice : 0);
+    const adjustedFormula = adjustDamageDice(auto.damageFormula, totalDiceMod);
+    const facesMatch = auto.damageFormula.match(/^\d+d(\d+)$/i);
+    const damageDieFaces = facesMatch ? Number.parseInt(facesMatch[1], 10) : undefined;
+    const pendingCritBonusDice = !crit && critBonusDamageDice > 0 && damageDieFaces ? critBonusDamageDice : 0;
+
     let baseDamage = 0;
     let damageDice: DieDisplay[] = [];
     if (adjustedFormula) {
@@ -477,6 +535,35 @@ export async function executeMove(
         await actor.update(update as never);
     }
 
+    // 6. Consume one-shot next-attack effects on the actor (recording snapshots so Undo restores them!)
+    const deletedEffects: Record<string, unknown>[] = [];
+    const consumedNames: string[] = [];
+    if (consumedEffectDocs.length) {
+        for (const eff of consumedEffectDocs) {
+            const raw = eff.toObject() as unknown as Record<string, unknown>;
+            delete raw._id;
+            deletedEffects.push(raw);
+            consumedNames.push(eff.name ?? "Effect");
+        }
+        await deleteExisting(
+            actor,
+            "ActiveEffect",
+            consumedEffectDocs.map((e) => e.id!).filter(Boolean),
+        );
+    }
+
+    // 7. Create any self-targeted one-shot next-attack buffs granted by this move (e.g. Sharpen +1D, Full Draw +1D, Focus Crit+1)
+    const selfNextSpecs = auto.nextAttackEffects.filter((s) => s.target === "self");
+    const targetNextSpecs = auto.nextAttackEffects.filter((s) => s.target === "target");
+    const createdEffectIds: string[] = [];
+    const grantedEffects: string[] = [];
+    if (selfNextSpecs.length) {
+        const toCreate = selfNextSpecs.map((s) => buildNextAttackEffectData(item.name ?? "Move", s));
+        const created = (await actor.createEmbeddedDocuments("ActiveEffect", toCreate as never)) as ActiveEffect.Implementation[];
+        for (const e of created) if (e.id) createdEffectIds.push(e.id);
+        for (const s of selfNextSpecs) grantedEffects.push(`Next Attack: ${s.badge}`);
+    }
+
     const state: MoveCardState = {
         actorUuid: actor.uuid!,
         actorName: actor.name ?? "Character",
@@ -495,9 +582,10 @@ export async function executeMove(
         damageDice,
         damageFlatBonus: actorSys.damageBonus + input.situationalDamage,
         nonlethal: auto.nonlethal,
-        critRules: auto.critRules,
+        critRules: effectiveCritRules,
         bonusCritDamage,
         bonusCritDice,
+        ...(pendingCritBonusDice ? { pendingCritBonusDice, damageDieFaces } : {}),
         critHealResult,
         d6Result,
         d6StunTriggered,
@@ -506,6 +594,9 @@ export async function executeMove(
         poiseDamage: auto.poiseDamage,
         bleedFormula: auto.bleedFormula,
         tokensGainedText: tokenParts.join(", "),
+        ...(grantedEffects.length ? { grantedEffects } : {}),
+        ...(consumedNames.length ? { consumedEffects: consumedNames } : {}),
+        ...(targetNextSpecs.length ? { targetNextAttackEffects: targetNextSpecs } : {}),
         maneuver: auto.maneuver,
         aoe: auto.aoe,
         positionalNote: auto.positionalNote,
@@ -514,7 +605,11 @@ export async function executeMove(
         armorTokenSpends: [],
     };
 
-    const undo: UndoRecord = { actorChanges: Object.keys(update).length ? [undoChange] : [] };
+    const undo: UndoRecord = {
+        actorChanges: Object.keys(update).length ? [undoChange] : [],
+        createdEffects: createdEffectIds.length ? [{ actorUuid: actor.uuid!, effectIds: createdEffectIds }] : [],
+        deletedEffects: deletedEffects.length ? [{ actorUuid: actor.uuid!, effects: deletedEffects }] : [],
+    };
 
     return (await ChatMessage.create({
         speaker: ChatMessage.getSpeaker({ actor: actor as never }),

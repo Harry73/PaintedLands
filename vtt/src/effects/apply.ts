@@ -7,7 +7,43 @@ import { esc } from "../chat/html.ts";
 import type { UndoRecord } from "../chat/undo.ts";
 import type { CharacterModel } from "../data/actor.ts";
 import { clampPoise } from "../rules/dice.ts";
+import type { NextAttackEffectSpec } from "../rules/move-parser.ts";
 import { applyTokenDelta } from "../rules/tokens.ts";
+
+/** Build ActiveEffect creation data for a one-shot next-attack buff or debuff (consumed on the bearer's next attack). */
+export function buildNextAttackEffectData(sourceName: string, spec: NextAttackEffectSpec): Record<string, unknown> {
+    const isBuff =
+        (spec.damageDice ?? 0) > 0 ||
+        (spec.attackMod ?? 0) > 0 ||
+        (spec.critRangeExpand ?? 0) > 0;
+    const changes: { key: string; type: string; value: string }[] = [];
+    if (spec.damageDice) {
+        changes.push({ key: "system.bonuses.damageDice", type: "add", value: String(spec.damageDice) });
+    }
+    if (spec.attackMod) {
+        changes.push({ key: "system.bonuses.attack", type: "add", value: String(spec.attackMod) });
+    }
+    const img = isBuff
+        ? "icons/svg/upgrade.svg"
+        : spec.attackMod && !spec.damageDice
+          ? "icons/svg/blind.svg"
+          : "icons/svg/downgrade.svg";
+    return {
+        name: `${sourceName} (${spec.badge})`,
+        img,
+        system: {
+            category: isBuff ? "buff" : "condition",
+            bleedFormula: "",
+            endsWithCombat: true,
+            consumeOnAttack: true,
+            critBonusDamageDice: spec.critBonusDamageDice ?? 0,
+            critRangeExpand: spec.critRangeExpand ?? 0,
+            badge: spec.badge,
+            summary: spec.summary,
+            changes,
+        },
+    };
+}
 
 export interface HitPayload {
     sourceName: string;
@@ -17,6 +53,8 @@ export interface HitPayload {
     poiseDamage?: number;
     bleedFormula?: string;
     stun?: boolean;
+    /** One-shot next-attack debuffs inflicted on the target (e.g. Weakening Thrust -1D, Pinning Thrust -1 to hit). */
+    nextAttackEffects?: NextAttackEffectSpec[];
     attackTotal?: number;
     /** Armor tokens the target already spent against this specific attack. */
     armorTokensBonus?: number;
@@ -224,6 +262,11 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
             },
         });
         summaryLines.push(`Inflicted <strong>Stunned</strong>`);
+    }
+
+    for (const spec of hit.nextAttackEffects ?? []) {
+        effectsToCreate.push(buildNextAttackEffectData(hit.sourceName, spec));
+        summaryLines.push(`Inflicted <strong>${esc(hit.sourceName)} (${esc(spec.badge)})</strong> on next attack`);
     }
 
     if (effectsToCreate.length) {

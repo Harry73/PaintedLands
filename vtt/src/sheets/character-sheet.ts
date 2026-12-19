@@ -48,6 +48,9 @@ function summarizeMove(move: MoveModel): string {
     if (a.tokenChoice) parts.push(`+${a.tokenChoice} Token`);
     if (a.poiseDamage) parts.push(`−${a.poiseDamage} enemy Poise`);
     if (a.bleedFormula) parts.push(`Bleed ${a.bleedFormula}`);
+    for (const n of a.nextAttackEffects) {
+        parts.push(n.target === "self" ? `Next atk ${n.badge}` : `Target next atk ${n.badge}`);
+    }
     if (a.maneuver) parts.push(a.maneuver);
     return parts.join(" · ");
 }

@@ -113,6 +113,19 @@ export function spendAccuracyTokenOnCard(messageId: string): Promise<void> {
 
         // Shortblades crit-tier upgrade: apply ONLY the incremental difference from prevCrit -> nextCrit.
         if (nextCrit && nextCrit !== prevCrit) {
+            // If a consumed buff like Shortblades Sharpen/Stiletto had extra crit-only dice, roll them once upon first entering a crit.
+            if (!prevCrit && nextState.pendingCritBonusDice && nextState.damageDieFaces) {
+                const extraFormula = `${nextState.pendingCritBonusDice}d${nextState.damageDieFaces}`;
+                const extraRoll = await new Roll(extraFormula).evaluate();
+                nextState.baseDamage += extraRoll.total ?? 0;
+                nextState.damageDice = [...nextState.damageDice, ...extractDice(extraRoll)];
+                const m = nextState.damageFormula.match(/^(\d+)d(\d+)$/i);
+                if (m) {
+                    nextState.damageFormula = `${Number.parseInt(m[1], 10) + nextState.pendingCritBonusDice}d${m[2]}`;
+                }
+                nextState.pendingCritBonusDice = 0;
+            }
+
             if (nextCrit.bonusDamage && nextCrit.bonusDamage !== prevCrit?.bonusDamage) {
                 const critRoll = await new Roll(nextCrit.bonusDamage).evaluate();
                 nextState.bonusCritDamage = critRoll.total ?? 0;
@@ -296,6 +309,7 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
                 poiseDamage,
                 bleedFormula: state.bleedFormula || undefined,
                 stun,
+                nextAttackEffects: state.targetNextAttackEffects,
                 attackTotal,
                 armorTokensBonus: armorEntry?.[2] ?? 0,
                 bypassAC: event.shiftKey || !state.isAttack,

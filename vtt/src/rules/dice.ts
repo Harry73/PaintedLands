@@ -62,6 +62,25 @@ export function evaluateSkillTest(keptDice: number[], rating: number, mod: Skill
 }
 
 /**
+ * Expand the minimum critical strike roll requirement downward by `expandBy` (e.g. Shortblades Focus: 1 turns
+ * a 11-12 crit range into 10-11-12, adding the extra roll values onto the lowest-threshold crit rule).
+ */
+export function expandCritRules(rules: readonly CritRule[], expandBy: number): CritRule[] {
+    if (!rules.length || expandBy <= 0) return rules.map((r) => ({ ...r, rolls: [...r.rolls] }));
+    const minRoll = Math.min(...rules.flatMap((r) => r.rolls));
+    const expanded = rules.map((r) => ({ ...r, rolls: [...r.rolls] }));
+    const lowest = expanded.find((r) => r.rolls.includes(minRoll));
+    if (lowest) {
+        for (let step = 1; step <= expandBy; step++) {
+            const v = minRoll - step;
+            if (v >= 2 && !lowest.rolls.includes(v)) lowest.rolls.push(v);
+        }
+        lowest.rolls.sort((a, b) => a - b);
+    }
+    return expanded;
+}
+
+/**
  * Find the matching Critical Strike rule for an attack roll.
  * Per the rulebook, Accuracy Tokens cannot trigger natural-roll effects EXCEPT for Shortblades, which can spend
  * Accuracy Tokens beyond earning a hit to push their roll into their critical strike range.

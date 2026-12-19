@@ -30,6 +30,11 @@ export interface CreatedEffectsUndo {
     effectIds: string[];
 }
 
+export interface DeletedEffectsUndo {
+    actorUuid: string;
+    effects: Record<string, unknown>[];
+}
+
 export interface ItemUpdateUndo {
     itemUuid: string;
     previous: Record<string, unknown>;
@@ -38,6 +43,8 @@ export interface ItemUpdateUndo {
 export interface UndoRecord {
     actorChanges?: ActorUndoDelta[];
     createdEffects?: CreatedEffectsUndo[];
+    /** Consumed effects deleted by this card (e.g. one-shot +1D buffs) so Undo restores them. */
+    deletedEffects?: DeletedEffectsUndo[];
     itemUpdates?: ItemUpdateUndo[];
     /** Parent Vagabond skill card whose Reroll button was disabled when this reroll was created. */
     restoreRerollMessageId?: string;
@@ -60,6 +67,7 @@ export function mergeUndo(a: UndoRecord | null | undefined, b: UndoRecord | null
     return {
         actorChanges: [...(a?.actorChanges ?? []), ...(b?.actorChanges ?? [])],
         createdEffects: [...(a?.createdEffects ?? []), ...(b?.createdEffects ?? [])],
+        deletedEffects: [...(a?.deletedEffects ?? []), ...(b?.deletedEffects ?? [])],
         itemUpdates: [...(a?.itemUpdates ?? []), ...(b?.itemUpdates ?? [])],
         restoreRerollMessageId: b?.restoreRerollMessageId ?? a?.restoreRerollMessageId,
     };
@@ -114,6 +122,12 @@ export async function performUndo(message: ChatMessage.Implementation): Promise<
             const actor = (await fromUuid(created.actorUuid)) as Actor.Implementation | null;
             if (!actor || !created.effectIds.length) continue;
             await deleteExisting(actor, "ActiveEffect", created.effectIds);
+        }
+
+        for (const deleted of undo.deletedEffects ?? []) {
+            const actor = (await fromUuid(deleted.actorUuid)) as Actor.Implementation | null;
+            if (!actor || !deleted.effects.length) continue;
+            await actor.createEmbeddedDocuments("ActiveEffect", deleted.effects as never);
         }
 
         for (const itemUpd of [...(undo.itemUpdates ?? [])].reverse()) {

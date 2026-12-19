@@ -64,6 +64,7 @@ export class EffectsPanel extends HandlebarsApplicationMixin(ApplicationV2) {
                     : "",
                 sys.bleedFormula ? `<p>Bleed: <strong>${esc(sys.bleedFormula)}</strong> at start of turn.</p>` : "",
                 sys.summary ? `<p>${esc(sys.summary)}</p>` : "",
+                sys.consumeOnAttack ? `<p><em>Automatically applied &amp; removed on next attack.</em></p>` : "",
                 effect.description ?? "",
                 effect.isOwner && effect.parent === actor ? `<p class="hint">Left-click to edit, right-click to remove.</p>` : "",
             ].join("");
@@ -72,7 +73,7 @@ export class EffectsPanel extends HandlebarsApplicationMixin(ApplicationV2) {
                 uuid: effect.uuid,
                 name: effect.name,
                 img: effect.img,
-                badge: sys.bleedFormula || durationBadge(effect as ActiveEffect.Implementation),
+                badge: sys.badge || sys.bleedFormula || durationBadge(effect as ActiveEffect.Implementation),
                 category: sys.category || "other",
                 tooltip,
             });

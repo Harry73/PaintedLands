@@ -21,6 +21,23 @@ export interface D6RollRule {
     lines: string[];
 }
 
+export interface NextAttackEffectSpec {
+    /** Who receives the one-shot ActiveEffect ("self" on move execution, "target" on hit Apply). */
+    target: "self" | "target";
+    /** Change to damage dice count on the bearer's next attack (e.g. +1 for +1D, -1 for -1D). */
+    damageDice?: number;
+    /** Extra damage dice on top of `damageDice` when the next attack is a Critical Strike. */
+    critBonusDamageDice?: number;
+    /** Flat attack roll modifier on the bearer's next attack (e.g. -1 to hit). */
+    attackMod?: number;
+    /** Expand minimum critical strike roll requirement downward by this value (e.g. Focus: 1). */
+    critRangeExpand?: number;
+    /** Short label for status icon badge (e.g. "+1D", "−1D", "−1", "Crit+1"). */
+    badge: string;
+    /** Original rule text shown in tooltips and cards. */
+    summary: string;
+}
+
 export interface MoveAutomation {
     isAttack: boolean;
     damageFormula: string;
@@ -32,6 +49,7 @@ export interface MoveAutomation {
     tokenChoice: number;
     poiseDamage: number;
     bleedFormula: string;
+    nextAttackEffects: NextAttackEffectSpec[];
     d6Roll: D6RollRule | null;
     maneuver: string;
     aoe: string;
@@ -106,6 +124,66 @@ function parseInlineCritLine(text: string): CritRule | null {
     return { rolls, multiplier, text: `Deal ${multiplier}x damage` };
 }
 
+function formatSignedBadge(n: number, suffix = ""): string {
+    return `${n > 0 ? "+" : "−"}${Math.abs(n)}${suffix}`;
+}
+
+function parseNextAttackEffect(line: string): NextAttackEffectSpec | null {
+    // Self: "Your next attack has +1D damage on a regular hit or +2D damage on a critical strike" (Shortblades Sharpen / Stiletto)
+    const regOrCrit = line.match(
+        /^Your next attack (?:gains|has)\s+([+-]\d+)D damage on a regular hit or ([+-]\d+)D damage on a critical strike$/i,
+    );
+    if (regOrCrit) {
+        const reg = Number.parseInt(regOrCrit[1], 10);
+        const crit = Number.parseInt(regOrCrit[2], 10);
+        return {
+            target: "self",
+            damageDice: reg,
+            critBonusDamageDice: Math.max(0, crit - reg),
+            badge: formatSignedBadge(reg, "D"),
+            summary: line,
+        };
+    }
+
+    // Self: "Your next attack gains +1D damage" / "Your next attack has +1D damage" / "+1D damage on your next attack"
+    const selfDmgDice =
+        line.match(/^Your next attack (?:gains|has)\s+([+-]\d+)D damage$/i) ??
+        line.match(/^([+-]\d+)D damage on your next attack$/i);
+    if (selfDmgDice) {
+        const d = Number.parseInt(selfDmgDice[1], 10);
+        return { target: "self", damageDice: d, badge: formatSignedBadge(d, "D"), summary: line };
+    }
+
+    // Self: "Your next move has its minimum critical strike requirement expanded by 1 value" (Focus)
+    const selfCritExpand = line.match(
+        /^Your next (?:move|attack) has its minimum critical strike requirement expanded by (\d+)(?:\s+values?)?$/i,
+    );
+    if (selfCritExpand) {
+        const n = Number.parseInt(selfCritExpand[1], 10);
+        return { target: "self", critRangeExpand: n, badge: `Crit+${n}`, summary: line };
+    }
+
+    // Target: "Target's next attack has -1D damage" / "Target has -1D damage on their next attack"
+    const targetDmgDice =
+        line.match(/^(?:The\s+)?Target(?:'s)? next attack has\s+([+-]\d+)D damage$/i) ??
+        line.match(/^(?:The\s+)?Target has\s+([+-]\d+)D damage on their next attack$/i);
+    if (targetDmgDice) {
+        const d = Number.parseInt(targetDmgDice[1], 10);
+        return { target: "target", damageDice: d, badge: formatSignedBadge(d, "D"), summary: line };
+    }
+
+    // Target: "Target's next attack has -1 to hit" / "Target has -1 to hit on their next attack"
+    const targetAcc =
+        line.match(/^(?:The\s+)?Target(?:'s)? next attack has\s+([+-]\d+) to hit$/i) ??
+        line.match(/^(?:The\s+)?Target has\s+([+-]\d+) to hit on their next attack$/i);
+    if (targetAcc) {
+        const mod = Number.parseInt(targetAcc[1], 10);
+        return { target: "target", attackMod: mod, badge: formatSignedBadge(mod), summary: line };
+    }
+
+    return null;
+}
+
 /**
  * Parse a move's `effects` bullet list into structured automation + remaining notes.
  */
@@ -121,6 +199,7 @@ export function parseMoveEffects(rawEffects: readonly string[]): MoveAutomation 
         tokenChoice: 0,
         poiseDamage: 0,
         bleedFormula: "",
+        nextAttackEffects: [],
         d6Roll: null,
         maneuver: "",
         aoe: "",
@@ -211,6 +290,14 @@ export function parseMoveEffects(rawEffects: readonly string[]): MoveAutomation 
         const armTok = line.match(/^\+(\d+)\s+Armor Tokens?$/i);
         if (armTok) {
             out.gainArmorTokens += Number.parseInt(armTok[1], 10);
+            inD6Block = false;
+            continue;
+        }
+
+        // One-shot "next attack" / "next move" buffs & debuffs (e.g. Sharpen +1D, Full Draw +1D, Weakening Thrust -1D, Focus Crit+1)
+        const nextAtk = parseNextAttackEffect(line);
+        if (nextAtk) {
+            out.nextAttackEffects.push(nextAtk);
             inD6Block = false;
             continue;
         }
