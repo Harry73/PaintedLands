@@ -1,6 +1,8 @@
 export const SYSTEM_ID = "painted-lands" as const;
 
 export const MAX_TOKENS = 3;
+export const MIN_POISE = 0;
+export const MAX_POISE = 100;
 export const REST_POISE = 50;
 export const REROLL_POISE_STEP = 5;
 export const ROUND_POISE_STEP = 5;

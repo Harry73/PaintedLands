@@ -10,6 +10,7 @@
 import { SYSTEM_ID } from "../config.ts";
 import type { CharacterModel } from "../data/actor.ts";
 import { deleteExisting } from "../documents/delete-existing.ts";
+import { clampPoise } from "../rules/dice.ts";
 import { clampTokens } from "../rules/tokens.ts";
 
 export interface ActorUndoDelta {
@@ -93,7 +94,7 @@ export async function performUndo(message: ChatMessage.Implementation): Promise<
                 update["system.health.value"] = Math.max(0, Math.min(sys.health.max, sys.health.value - change.healthDelta));
             }
             if (change.poiseDelta) {
-                update["system.poise.value"] = sys.poise.value - change.poiseDelta;
+                update["system.poise.value"] = clampPoise(sys.poise.value - change.poiseDelta);
             }
             if (change.accuracyTokensDelta || change.armorTokensDelta) {
                 const clamped = clampTokens({

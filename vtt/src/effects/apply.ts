@@ -6,6 +6,7 @@ import { SYSTEM_ID } from "../config.ts";
 import { esc } from "../chat/html.ts";
 import type { UndoRecord } from "../chat/undo.ts";
 import type { CharacterModel } from "../data/actor.ts";
+import { clampPoise } from "../rules/dice.ts";
 import { applyTokenDelta } from "../rules/tokens.ts";
 
 export interface HitPayload {
@@ -56,8 +57,12 @@ export async function applyActorDelta(actor: Actor.Implementation, delta: ActorD
         }
     }
     if (delta.poiseDelta) {
-        record.poiseDelta = delta.poiseDelta;
-        update["system.poise.value"] = sys.poise.value + delta.poiseDelta;
+        const nextPoise = clampPoise(sys.poise.value + delta.poiseDelta);
+        const actual = nextPoise - sys.poise.value;
+        if (actual !== 0) {
+            record.poiseDelta = actual;
+            update["system.poise.value"] = nextPoise;
+        }
     }
     if (delta.accuracyTokensDelta || delta.armorTokensDelta) {
         const res = applyTokenDelta(sys.tokens, delta.accuracyTokensDelta ?? 0, delta.armorTokensDelta ?? 0);
@@ -92,7 +97,7 @@ export async function applyRecoveryToActor(actor: Actor.Implementation, payload:
         lines.push(`Recovered <strong>${cur.health.value - prevHealth}</strong> Health: ${prevHealth} → <strong>${cur.health.value}</strong>`);
     }
     if (payload.poise) {
-        lines.push(`Recovered <strong>${payload.poise}</strong> Poise: ${prevPoise} → <strong>${cur.poise.value}</strong>`);
+        lines.push(`Recovered <strong>${cur.poise.value - prevPoise}</strong> Poise: ${prevPoise} → <strong>${cur.poise.value}</strong>`);
     }
     if (!lines.length) lines.push("No recovery applied.");
 
@@ -174,10 +179,13 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
     }
 
     if (hit.poiseDamage && hit.poiseDamage > 0) {
-        actorUndo.poiseDelta = -hit.poiseDamage;
-        const nextPoise = sys.poise.value - hit.poiseDamage;
-        update["system.poise.value"] = nextPoise;
-        summaryLines.push(`Lost <strong>${hit.poiseDamage}</strong> Poise: ${sys.poise.value} → <strong>${nextPoise}</strong>`);
+        const nextPoise = clampPoise(sys.poise.value - hit.poiseDamage);
+        const actualDelta = nextPoise - sys.poise.value;
+        if (actualDelta !== 0) {
+            actorUndo.poiseDelta = actualDelta;
+            update["system.poise.value"] = nextPoise;
+        }
+        summaryLines.push(`Lost <strong>${sys.poise.value - nextPoise}</strong> Poise: ${sys.poise.value} → <strong>${nextPoise}</strong>`);
     }
 
     if (Object.keys(update).length) {

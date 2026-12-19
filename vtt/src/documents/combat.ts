@@ -16,7 +16,7 @@ import type { ActorUndoDelta, UndoRecord } from "../chat/undo.ts";
 import type { CharacterModel } from "../data/actor.ts";
 import type { PaintedLandsEffectModel } from "../data/effect.ts";
 import { applyHitToActor } from "../effects/apply.ts";
-import { roundEndPoiseGain } from "../rules/dice.ts";
+import { clampPoise, roundEndPoiseGain } from "../rules/dice.ts";
 import { applyTokenDelta } from "../rules/tokens.ts";
 import { deleteExisting } from "./delete-existing.ts";
 
@@ -28,7 +28,7 @@ async function applyCombatStartToActor(actor: Actor.Implementation): Promise<voi
         "system.poise.preCombat": sys.poise.value,
     };
     if (sys.combatStartPoiseMod) {
-        update["system.poise.value"] = sys.poise.value + sys.combatStartPoiseMod;
+        update["system.poise.value"] = clampPoise(sys.poise.value + sys.combatStartPoiseMod);
     }
     if (sys.combatStartAccuracyTokens || sys.combatStartArmorTokens) {
         const res = applyTokenDelta(sys.tokens, sys.combatStartAccuracyTokens, sys.combatStartArmorTokens);
@@ -48,7 +48,7 @@ async function cleanupCombatEndForActor(actor: Actor.Implementation): Promise<vo
         "system.tokens.armor": 0,
     };
     if (sys.poise.preCombat !== null && sys.poise.preCombat !== undefined) {
-        update["system.poise.value"] = sys.poise.preCombat;
+        update["system.poise.value"] = clampPoise(sys.poise.preCombat);
         update["system.poise.preCombat"] = null;
     }
     await actor.update(update as never);
@@ -122,9 +122,12 @@ export class PaintedLandsCombat extends Combat {
                     seen.add(actor.id);
                     const sys = actor.system as unknown as CharacterModel;
                     if (sys.health.value <= 0) continue;
-                    const nextPoise = sys.poise.value + gain;
-                    await actor.update({ "system.poise.value": nextPoise } as never);
-                    undoChanges.push({ actorUuid: actor.uuid!, poiseDelta: gain });
+                    const nextPoise = clampPoise(sys.poise.value + gain);
+                    const actualDelta = nextPoise - sys.poise.value;
+                    if (actualDelta !== 0) {
+                        await actor.update({ "system.poise.value": nextPoise } as never);
+                        undoChanges.push({ actorUuid: actor.uuid!, poiseDelta: actualDelta });
+                    }
                     gainedNames.push(`${combatant.name} (${nextPoise})`);
                 }
 

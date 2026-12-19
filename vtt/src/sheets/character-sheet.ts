@@ -6,7 +6,9 @@ import {
     EQUIPMENT_SLOTS,
     MAGIC_SKILL_KEYS,
     MAGIC_SKILLS,
+    MAX_POISE,
     MAX_TOKENS,
+    MIN_POISE,
     SYSTEM_ID,
     VAGABOND_SKILL_KEYS,
     VAGABOND_SKILLS,
@@ -23,6 +25,7 @@ import type { PaintedLandsEffectModel } from "../data/effect.ts";
 import type { EquipmentModel, MoveModel, SpellModel } from "../data/item.ts";
 import { deleteExisting } from "../documents/delete-existing.ts";
 import type { PaintedLandsActor } from "../documents/actor.ts";
+import { clampPoise } from "../rules/dice.ts";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
@@ -267,6 +270,8 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
             actor,
             system: sys,
             hasPreCombat: sys.poise.preCombat !== null && sys.poise.preCombat !== undefined,
+            minPoise: MIN_POISE,
+            maxPoise: MAX_POISE,
             editable: this.isEditable,
             maxTokens: MAX_TOKENS,
             canAddToken: sys.totalTokens < MAX_TOKENS,
@@ -372,7 +377,7 @@ export class PaintedLandsCharacterSheet extends HandlebarsApplicationMixin(Actor
     static async #onNudgePoise(this: PaintedLandsCharacterSheet, _event: PointerEvent, target: HTMLElement): Promise<void> {
         const delta = Number.parseInt(target.dataset.delta ?? "0", 10) || 0;
         const cur = this.plActor.plSystem.poise.value;
-        await this.plActor.update({ "system.poise.value": cur + delta } as never);
+        await this.plActor.update({ "system.poise.value": clampPoise(cur + delta) } as never);
     }
 
     static async #onTakeRest(this: PaintedLandsCharacterSheet): Promise<void> {

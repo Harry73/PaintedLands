@@ -1,4 +1,4 @@
-import { REROLL_POISE_STEP, ROUND_POISE_STEP } from "../config.ts";
+import { MAX_POISE, MIN_POISE, REROLL_POISE_STEP, ROUND_POISE_STEP } from "../config.ts";
 import type { CritRule } from "./move-parser.ts";
 
 export type AdvMode = "advantage" | "neutral" | "disadvantage";
@@ -93,6 +93,12 @@ export function matchCritRule(
 export function computeDamageTotal(baseDamage: number, crit: CritRule | null, bonusCritDamage = 0): number {
     const mult = crit?.multiplier ?? 1;
     return Math.max(0, baseDamage * mult + bonusCritDamage);
+}
+
+/** Clamp a Poise value to the valid 0..100 range. */
+export function clampPoise(value: number): number {
+    if (!Number.isFinite(value)) return MIN_POISE;
+    return Math.max(MIN_POISE, Math.min(MAX_POISE, Math.round(value)));
 }
 
 /** Poise cost for the (rerollCount + 1)-th reroll on the same Vagabond task: 5, 10, 15, ... */

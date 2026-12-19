@@ -10,7 +10,7 @@
  */
 import { SYSTEM_ID } from "../config.ts";
 import type { CharacterModel } from "../data/actor.ts";
-import { rerollPoiseCost } from "../rules/dice.ts";
+import { clampPoise, rerollPoiseCost } from "../rules/dice.ts";
 import { extractDice } from "./html.ts";
 import { getUndo, isUndone, mergeUndo, type ActorUndoDelta } from "./undo.ts";
 import {
@@ -124,8 +124,12 @@ export function spendAccuracyTokenOnCard(messageId: string): Promise<void> {
 
             const poiseDiff = (nextCrit.poiseGain ?? 0) - (prevCrit?.poiseGain ?? 0);
             if (poiseDiff !== 0) {
-                actorUpdate["system.poise.value"] = sys.poise.value + poiseDiff;
-                undoDelta.poiseDelta = poiseDiff;
+                const nextPoise = clampPoise(sys.poise.value + poiseDiff);
+                const actualDiff = nextPoise - sys.poise.value;
+                if (actualDiff !== 0) {
+                    actorUpdate["system.poise.value"] = nextPoise;
+                    undoDelta.poiseDelta = actualDiff;
+                }
                 nextState.poiseCost += poiseDiff;
             }
 
@@ -210,29 +214,39 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
     const flags = (message.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
 
     if (action === "rerollSkill") {
-        if (flags?.rerolled) {
-            ui.notifications?.info("This roll has already been rerolled; use the latest card to reroll again.");
-            return;
-        }
-        const sc = flags?.skillCard as SkillCardFlags | undefined;
-        if (!sc) return;
-        const actor = (await fromUuid(sc.actorUuid)) as Actor.Implementation | null;
-        if (!actor) return;
-        if (!actor.isOwner) {
-            ui.notifications?.warn(`Only ${actor.name}'s owner or the GM can reroll.`);
-            return;
-        }
-        // Mark the parent card superseded before posting the child so earlier cards can't dodge escalating Poise costs.
-        await message.update({ [`flags.${SYSTEM_ID}.rerolled`]: true } as never);
-        const cost = rerollPoiseCost(sc.rerollCount);
-        const sys = actor.system as unknown as CharacterModel;
-        await actor.update({ "system.poise.value": sys.poise.value - cost } as never);
-        await rollVagabondSkill(
-            actor,
-            sc.skillKey,
-            { mode: sc.mode, dieMod: sc.dieMod, rerollCount: sc.rerollCount + 1 },
-            { poiseSpent: cost, parentMessageId: message.id! },
-        );
+        if (!message.id) return;
+        await enqueueCardOp(message.id, async () => {
+            const liveMsg = game.messages?.get(message.id!) as ChatMessage.Implementation | undefined;
+            if (!liveMsg || isUndone(liveMsg)) return;
+            const liveFlags = (liveMsg.flags as Record<string, Record<string, unknown>>)?.[SYSTEM_ID];
+            if (liveFlags?.rerolled) {
+                ui.notifications?.info("This roll has already been rerolled; use the latest card to reroll again.");
+                return;
+            }
+            const sc = liveFlags?.skillCard as SkillCardFlags | undefined;
+            if (!sc) return;
+            const actor = (await fromUuid(sc.actorUuid)) as Actor.Implementation | null;
+            if (!actor) return;
+            if (!actor.isOwner) {
+                ui.notifications?.warn(`Only ${actor.name}'s owner or the GM can reroll.`);
+                return;
+            }
+            const cost = rerollPoiseCost(sc.rerollCount);
+            const sys = actor.system as unknown as CharacterModel;
+            if (sys.poise.value < cost) {
+                ui.notifications?.warn(`${actor.name} needs ${cost} Poise to reroll (currently has ${sys.poise.value}).`);
+                return;
+            }
+            // Mark the parent card superseded before posting the child so earlier cards can't dodge escalating Poise costs.
+            await liveMsg.update({ [`flags.${SYSTEM_ID}.rerolled`]: true } as never);
+            await actor.update({ "system.poise.value": clampPoise(sys.poise.value - cost) } as never);
+            await rollVagabondSkill(
+                actor,
+                sc.skillKey,
+                { mode: sc.mode, dieMod: sc.dieMod, rerollCount: sc.rerollCount + 1 },
+                { poiseSpent: cost, parentMessageId: liveMsg.id! },
+            );
+        });
         return;
     }
 

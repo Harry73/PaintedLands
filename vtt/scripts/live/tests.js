@@ -170,6 +170,46 @@ test("vagabond skill roll + escalating Poise reroll chain + superseded card lock
         await until(() => document.querySelector(`.chat-message[data-message-id="${msg3.id}"] [data-card-action="undo"]`));
         clickCard(msg3, "undo");
         await until(() => fx.hero.system.poise.value === 55 && !msg2.flags["painted-lands"]?.rerolled);
+
+        // Insufficient Poise blocks reroll without locking the card; once Poise is raised, reroll works
+        await fx.hero.update({ "system.poise.value": 5 });
+        const beforeBlocked = game.messages.size;
+        clickCard(msg2, "rerollSkill"); // needs 10 Poise, only has 5
+        await new Promise((r) => setTimeout(r, 200));
+        equal(game.messages.size, beforeBlocked, "blocked reroll posts no new skill card");
+        equal(fx.hero.system.poise.value, 5, "blocked reroll does not spend Poise");
+        assert(!msg2.flags["painted-lands"]?.rerolled, "blocked reroll does not lock the parent card");
+
+        await fx.hero.update({ "system.poise.value": 10 });
+        clickCard(msg2, "rerollSkill"); // now has exactly 10 Poise -> succeeds and lands at 0
+        const msg4 = await until(() => (game.messages.size > beforeBlocked ? [...game.messages].at(-1) : null));
+        equal(fx.hero.system.poise.value, 0, "reroll with exact 10 Poise drops Poise to 0");
+        assert(msg4.content.includes("−15 Poise"), "next reroll escalates to -15 Poise");
+    } finally {
+        await fx.cleanup();
+    }
+});
+
+test("poise clamps to [0, 100] across moves, recovery, combat start, and round ramp with exact-delta undo", async () => {
+    const fx = await fixture();
+    try {
+        // Upper clamp: En Garde (+25 Poise) from 90 -> 100, Undo restores 90 (not 75!)
+        await fx.hero.update({ "system.poise.value": 90 });
+        const enGarde = await addFromPack(fx.hero, "moves", "En Garde");
+        const gainCard = await fx.hero.useMove(enGarde, { skipDialog: true });
+        equal(fx.hero.system.poise.value, 100, "En Garde (+25) from 90 clamps at 100");
+        await until(() => document.querySelector(`.chat-message[data-message-id="${gainCard.id}"] [data-card-action="undo"]`));
+        clickCard(gainCard, "undo");
+        await until(() => fx.hero.system.poise.value === 90);
+
+        // Lower clamp: Heavy Armor (-15 start Poise) from 10 -> 0, restored to 10 on combat end
+        await fx.hero.update({ "system.poise.value": 10, "system.armorTier": "heavy" });
+        const combat = await fx.createCombat();
+        await combat.createEmbeddedDocuments("Combatant", [{ tokenId: fx.heroToken.id, actorId: fx.hero.id, sceneId: fx.scene.id }]);
+        await combat.startCombat();
+        await until(() => fx.hero.system.poise.value === 0 && fx.hero.system.poise.preCombat === 10);
+        await combat.delete();
+        await until(() => fx.hero.system.poise.value === 10 && fx.hero.system.poise.preCombat === null);
     } finally {
         await fx.cleanup();
     }

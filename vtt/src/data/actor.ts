@@ -1,7 +1,9 @@
 import {
     ARMOR_TIERS,
     COMBAT_LINES,
+    MAX_POISE,
     MAX_TOKENS,
+    MIN_POISE,
     REST_POISE,
     type ArmorTierKey,
     type CombatLineKey,
@@ -20,9 +22,23 @@ function defineCharacterSchema() {
             max: new fields.NumberField({ required: true, nullable: false, integer: true, min: 1, initial: 30 }),
         }),
         poise: new fields.SchemaField({
-            value: new fields.NumberField({ required: true, nullable: false, integer: true, initial: REST_POISE }),
+            value: new fields.NumberField({
+                required: true,
+                nullable: false,
+                integer: true,
+                min: MIN_POISE,
+                max: MAX_POISE,
+                initial: REST_POISE,
+            }),
             /** Snapshot taken when entering combat; restored when combat ends. */
-            preCombat: new fields.NumberField({ required: false, nullable: true, integer: true, initial: null }),
+            preCombat: new fields.NumberField({
+                required: false,
+                nullable: true,
+                integer: true,
+                min: MIN_POISE,
+                max: MAX_POISE,
+                initial: null,
+            }),
         }),
         armorTier: new fields.StringField({
             required: true,

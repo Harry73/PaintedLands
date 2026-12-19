@@ -203,8 +203,21 @@ try {
         assert.equal(dice.rerollPoiseCost(0), 5);
         assert.equal(dice.rerollPoiseCost(1), 10);
         assert.equal(dice.rerollPoiseCost(2), 15);
+        assert.equal(dice.clampPoise(-25), 0);
+        assert.equal(dice.clampPoise(0), 0);
+        assert.equal(dice.clampPoise(50), 50);
+        assert.equal(dice.clampPoise(100), 100);
+        assert.equal(dice.clampPoise(135), 100);
         assert.equal(dice.roundEndPoiseGain(1), 5);
         assert.equal(dice.roundEndPoiseGain(3), 15);
+
+        // CharacterModel schema clamps Poise to [0, 100]
+        const overPoise = makeActor({ poise: { value: 140, preCombat: 120 } });
+        assert.equal(overPoise.system.poise.value, 100, "poise.value clamps at 100");
+        assert.equal(overPoise.system.poise.preCombat, 100, "poise.preCombat clamps at 100");
+        const underPoise = makeActor({ poise: { value: -15, preCombat: -5 } });
+        assert.equal(underPoise.system.poise.value, 0, "poise.value clamps at 0");
+        assert.equal(underPoise.system.poise.preCombat, 0, "poise.preCombat clamps at 0");
         assert.equal(moveRoll.adjustDamageDice("2d6", 1), "3d6");
         assert.equal(moveRoll.adjustDamageDice("1d4", -2), "1d4");
     }

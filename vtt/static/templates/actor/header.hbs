@@ -28,9 +28,9 @@
           Poise{{#if hasPreCombat}} <small title="Pre-combat Poise">(pre: {{system.poise.preCombat}})</small>{{/if}}
         </span>
         <div class="pl-vital-inputs">
-          <button type="button" class="pl-nudge" data-action="nudgePoise" data-delta="-5" title="-5 Poise">−5</button>
-          <input type="number" name="system.poise.value" value="{{system.poise.value}}" />
-          <button type="button" class="pl-nudge" data-action="nudgePoise" data-delta="5" title="+5 Poise">+5</button>
+          <button type="button" class="pl-nudge" data-action="nudgePoise" data-delta="-5" title="-5 Poise" {{#if (eq system.poise.value minPoise)}}disabled{{/if}}>−5</button>
+          <input type="number" name="system.poise.value" value="{{system.poise.value}}" min="{{minPoise}}" max="{{maxPoise}}" />
+          <button type="button" class="pl-nudge" data-action="nudgePoise" data-delta="5" title="+5 Poise" {{#if (eq system.poise.value maxPoise)}}disabled{{/if}}>+5</button>
         </div>
       </div>
 

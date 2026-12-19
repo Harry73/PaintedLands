@@ -10,6 +10,7 @@ import type { CharacterModel } from "../data/actor.ts";
 import type { MoveModel } from "../data/item.ts";
 import {
     attackDiceFormula,
+    clampPoise,
     computeDamageTotal,
     matchCritRule,
     type AdvMode,
@@ -437,8 +438,12 @@ export async function executeMove(
     const undoChange: NonNullable<UndoRecord["actorChanges"]>[number] = { actorUuid: actor.uuid! };
 
     if (poiseDelta !== 0) {
-        undoChange.poiseDelta = poiseDelta;
-        update["system.poise.value"] = actorSys.poise.value + poiseDelta;
+        const nextPoise = clampPoise(actorSys.poise.value + poiseDelta);
+        const actualDelta = nextPoise - actorSys.poise.value;
+        if (actualDelta !== 0) {
+            undoChange.poiseDelta = actualDelta;
+            update["system.poise.value"] = nextPoise;
+        }
     }
     if (critHealResult && critHealResult > 0) {
         const nextHealth = Math.min(actorSys.health.max, actorSys.health.value + critHealResult);
