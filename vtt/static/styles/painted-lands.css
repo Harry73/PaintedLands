@@ -1545,9 +1545,18 @@ tr.draggable:hover .pl-drag-handle {
 /*  Top-Right Effects Panel                     */
 /* -------------------------------------------- */
 
+#ui-right-column-1 {
+    position: relative;
+}
+
 #painted-lands-effects-panel {
-    pointer-events: auto;
-    margin-bottom: 8px;
+    position: absolute;
+    top: 1rem;
+    right: 0;
+    max-height: calc(100% - 165px);
+    overflow-y: auto;
+    pointer-events: initial;
+    padding: 4px;
 }
 
 .pl-effects-strip {
@@ -1555,7 +1564,6 @@ tr.draggable:hover .pl-drag-handle {
     flex-direction: column;
     align-items: flex-end;
     gap: 5px;
-    padding: 4px;
 }
 
 .pl-effect-icon {
