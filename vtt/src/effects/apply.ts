@@ -207,14 +207,12 @@ export async function applyRecoveryToActor(actor: Actor.Implementation, payload:
                 <span class="pl-card-title">${esc(actor.name)}</span>
                 <span class="pl-badge pl-badge-gain">${esc(payload.sourceName)}</span>
             </header>
-            <div class="pl-card-body">
-                <ul class="pl-result-list">${lines.map((l) => `<li>${l}</li>`).join("")}</ul>
-            </div>
-            <footer class="pl-card-footer pl-footer-right">
+            <div class="pl-card-body pl-apply-body">
+                <div class="pl-apply-lines">${lines.map((l) => `<div>${l}</div>`).join("")}</div>
                 <button type="button" class="pl-btn pl-btn-undo" data-action="undo" title="Undo">
                     <i class="fa-solid fa-rotate-left"></i>
                 </button>
-            </footer>
+            </div>
         </div>
     `;
 
@@ -419,14 +417,12 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
                 <span class="pl-card-title">${esc(actor.name)}</span>
                 <span class="pl-badge">${esc(hit.sourceName)}</span>
             </header>
-            <div class="pl-card-body">
-                <ul class="pl-result-list">${summaryLines.map((l) => `<li>${l}</li>`).join("")}</ul>
-            </div>
-            <footer class="pl-card-footer pl-footer-right">
+            <div class="pl-card-body pl-apply-body">
+                <div class="pl-apply-lines">${summaryLines.map((l) => `<div>${l}</div>`).join("")}</div>
                 <button type="button" class="pl-btn pl-btn-undo" data-action="undo" title="Undo">
                     <i class="fa-solid fa-rotate-left"></i>
                 </button>
-            </footer>
+            </div>
         </div>
     `;
 

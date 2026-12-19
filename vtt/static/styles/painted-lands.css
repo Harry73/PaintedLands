@@ -883,9 +883,26 @@ tr.draggable:hover .pl-drag-handle {
     opacity: 0.55;
 }
 
-.pl-card.pl-undone .pl-card-footer button {
+.pl-card.pl-undone .pl-card-footer button,
+.pl-card.pl-undone .pl-apply-body button {
     opacity: 0.45;
     pointer-events: none;
+}
+
+.pl-apply-body {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+}
+
+.pl-apply-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
 }
 
 .pl-card-header {
