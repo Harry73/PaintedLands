@@ -482,11 +482,11 @@ export function registerCombatHooks(): void {
                 wait.textContent = "Between rounds…";
                 bar.appendChild(wait);
             }
-        } else if (phase === "planning" || phase === "idle") {
+        } else if (phase === "planning") {
             showBar = true;
             const badge = document.createElement("span");
             badge.className = "pl-badge pl-badge-warn";
-            badge.textContent = `${phase === "idle" ? "Pre-Combat" : "Planning"} · ${readyCount}/${combat.combatants.size}`;
+            badge.textContent = `Planning · ${readyCount}/${combat.combatants.size}`;
             bar.appendChild(badge);
 
             if (isGM) {
@@ -542,8 +542,8 @@ export function registerCombatHooks(): void {
 
         if (showBar) header.appendChild(bar);
 
-        // 2. Per-combatant Plan / Ready controls directly on each tracker row during Planning / Pre-Combat
-        const showRowPlan = phase === "planning" || phase === "idle";
+        // 2. Per-combatant Plan / Ready controls directly on each tracker row during Planning Phase only
+        const showRowPlan = phase === "planning";
         const round = combat.round || 1;
         for (const li of root.querySelectorAll<HTMLElement>("li.combatant[data-combatant-id]")) {
             li.querySelectorAll(".pl-plan-btn, .pl-ready-pip").forEach((el) => el.remove());

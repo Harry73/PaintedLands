@@ -703,17 +703,23 @@ tr.draggable:hover .pl-drag-handle {
     padding: 0 10px;
     font-size: 0.8rem;
     font-weight: 700;
-    background: var(--pl-green);
+    background: var(--pl-green, #215e2f);
     color: #fff;
-    border: 1px solid var(--pl-green-bright);
+    border: 1px solid var(--pl-green-bright, #2e8442);
     border-radius: 4px;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
 }
 
-.pl-btn-use:hover {
-    background: var(--pl-green-bright);
+.pl-btn-use:hover:not(:disabled) {
+    background: var(--pl-green-bright, #2e8442);
+}
+
+.pl-btn-lockin {
+    height: auto;
+    padding: 4px 12px;
 }
 
 .pl-icon-btn {
@@ -738,13 +744,13 @@ tr.draggable:hover .pl-drag-handle {
 
 .pl-badge-gain {
     background: rgba(33, 94, 47, 0.25);
-    border-color: var(--pl-green-bright);
+    border-color: var(--pl-green-bright, #2e8442);
     color: #7ee093;
 }
 
 .pl-badge-cost {
     background: rgba(158, 42, 43, 0.22);
-    border-color: var(--pl-crimson);
+    border-color: var(--pl-crimson, #9e2a2b);
     color: #f39a9a;
 }
 
