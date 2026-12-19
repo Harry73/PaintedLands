@@ -83,6 +83,8 @@ async function fixture() {
             return a;
         },
         async cleanup() {
+            // Stop any in-flight Foundry floating-text animations before deleting the scratch scene.
+            foundry.canvas?.animation?.CanvasAnimation?.terminateAll?.();
             for (const c of createdCombats) {
                 if (game.combats.has(c.id)) await c.delete();
             }
@@ -800,6 +802,153 @@ test("spell healing posts undoable recovery card", async () => {
         await until(() => document.querySelector(`.chat-message[data-message-id="${recMsg.id}"] [data-action="undo"]`));
         clickCard(recMsg, "undo");
         await until(() => fx.hero.system.health.value === 20 && fx.hero.system.poise.value === 30);
+    } finally {
+        await fx.cleanup();
+    }
+});
+
+test("missed attack blocks Damage Apply (including after +1 Arm), ½ and 2× buttons scale damage", async () => {
+    const fx = await fixture();
+    try {
+        const slash = await addFromPack(fx.hero, "moves", "Straight Slash");
+        await fx.enemy.adjustTokens(0, 1);
+        fx.enemyToken.setTarget(true, { releaseOthers: true });
+
+        const atkCard = await fx.hero.useMove(slash, { skipDialog: true });
+        // Force Attack = 6 vs Enemy AC 6 (barely hits)
+        const st = foundry.utils.deepClone(atkCard.flags["painted-lands"].moveCard);
+        st.naturalRoll = 6;
+        st.accuracyMod = 0;
+        st.targets = [{ actorUuid: fx.enemy.uuid, name: fx.enemy.name, ac: 6 }];
+        await atkCard.update({ "flags.painted-lands.moveCard": st });
+
+        // Roll Damage (force baseDamage = 8 for deterministic ½ / 2× checks)
+        await until(() => document.querySelector(`.chat-message[data-message-id="${atkCard.id}"] [data-card-action="rollDamage"]`));
+        const beforeDmg = game.messages.size;
+        clickCard(atkCard, "rollDamage");
+        const dmgCard = await until(() => (game.messages.size > beforeDmg ? [...game.messages].at(-1) : null));
+        const ds = foundry.utils.deepClone(dmgCard.flags["painted-lands"].damageCard);
+        ds.baseDamage = 8;
+        ds.totalDamage = 8;
+        ds.nonCritDamage = 8;
+        await dmgCard.update({ "flags.painted-lands.damageCard": ds });
+
+        // Defender spends +1 Arm AFTER damage was rolled -> Attack 6 vs AC 7 is now a MISS!
+        clickCard(atkCard, "spendArmorToken");
+        await until(() => fx.enemy.system.tokens.armor === 0);
+
+        await until(() => document.querySelector(`.chat-message[data-message-id="${dmgCard.id}"] [data-card-action="applyDamage"][data-mult="1"]`));
+        const beforeMiss = game.messages.size;
+        document.querySelector(`.chat-message[data-message-id="${dmgCard.id}"] [data-card-action="applyDamage"][data-mult="1"]`).click();
+        const missMsg = await until(() => (game.messages.size > beforeMiss ? [...game.messages].at(-1) : null));
+        assert(missMsg.content.includes("Missed"), "Apply Damage re-checked live Armor Token and missed");
+        equal(fx.enemy.system.health.value, 30, "no damage dealt on miss");
+
+        // Shift-click ½ (floor(8 * 0.5) = 4) and Shift-click 2× (16)
+        document
+            .querySelector(`.chat-message[data-message-id="${dmgCard.id}"] [data-card-action="applyDamage"][data-mult="0.5"]`)
+            .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+        await until(() => fx.enemy.system.health.value === 26);
+
+        document
+            .querySelector(`.chat-message[data-message-id="${dmgCard.id}"] [data-card-action="applyDamage"][data-mult="2"]`)
+            .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, shiftKey: true }));
+        await until(() => fx.enemy.system.health.value === 10);
+    } finally {
+        await fx.cleanup();
+    }
+});
+
+test("Enrich the Soul timed buffs, Second Wind self-heal, Serrated/Shredding Cleave expiry, Sawtooth Edge & Meteor Cleave", async () => {
+    const fx = await fixture();
+    try {
+        // 1. Enrich the Soul timed buff (+1D/+1 to hit for 3 rounds)
+        const buffSpellCard = await ChatMessage.create({
+            content: `<div class="pl-card pl-spell-card"><footer class="pl-card-footer"><button type="button" data-card-action="applySpell">Apply</button></footer></div>`,
+            flags: {
+                "painted-lands": {
+                    spellCard: {
+                        actorUuid: fx.hero.uuid,
+                        spellName: "Enrich the Soul",
+                        buff: { damageDice: 1, attackMod: 1, rounds: 3, badge: "+1D/+1", summary: "+1D and +1 to hit for 3 rounds" },
+                    },
+                },
+            },
+        });
+        await until(() => document.querySelector(`.chat-message[data-message-id="${buffSpellCard.id}"] [data-card-action="applySpell"]`));
+        fx.heroToken.setTarget(true, { releaseOthers: true });
+        const beforeBuff = game.messages.size;
+        clickCard(buffSpellCard, "applySpell");
+        const buffApplyMsg = await until(() => (game.messages.size > beforeBuff ? [...game.messages].at(-1) : null));
+        await until(() => fx.hero.system.damageDiceBonus === 1 && fx.hero.system.attackBonus === 1);
+        await until(() => document.querySelector(`.chat-message[data-message-id="${buffApplyMsg.id}"] [data-action="undo"]`));
+        clickCard(buffApplyMsg, "undo");
+        await until(() => fx.hero.system.damageDiceBonus === 0 && fx.hero.system.attackBonus === 0);
+
+        // 2. Second Wind self-heal (1d6) + Undo
+        await fx.hero.update({ "system.health.value": 20 });
+        const sw = await addFromPack(fx.hero, "moves", "Second Wind");
+        const swCard = await fx.hero.useMove(sw, { skipDialog: true });
+        const healed = swCard.flags["painted-lands"].moveCard.selfHealTotal;
+        assert(healed >= 1 && healed <= 6, `Second Wind healed 1d6 (${healed})`);
+        equal(fx.hero.system.health.value, 20 + healed, "Second Wind healed hero");
+        await until(() => document.querySelector(`.chat-message[data-message-id="${swCard.id}"] [data-card-action="undo"]`));
+        clickCard(swCard, "undo");
+        await until(() => fx.hero.system.health.value === 20);
+
+        // 3. Sawtooth Edge doubles next Bleed move (1d4 -> 2d4) and consumes itself
+        const sawtooth = await addFromPack(fx.hero, "moves", "Sawtooth Edge");
+        const lacerate = await addFromPack(fx.hero, "moves", "Lacerating Slice"); // Inflict Bleed 1d4
+        await fx.hero.useMove(sawtooth, { skipDialog: true });
+        await until(() => fx.hero.effects.size === 1);
+        const bleedCard = await fx.hero.useMove(lacerate, { skipDialog: true });
+        equal(bleedCard.flags["painted-lands"].moveCard.bleedFormula, "2d4", "Sawtooth Edge doubled 1d4 -> 2d4 Bleed");
+        await until(() => fx.hero.effects.size === 0);
+
+        // 4. Meteor Cleave (-1D until Maneuver) clears on Basic Maneuver
+        const meteor = await addFromPack(fx.hero, "moves", "Meteor Cleave");
+        await fx.hero.update({ "system.poise.value": 80 });
+        await fx.hero.useMove(meteor, { skipDialog: true });
+        await until(() => fx.hero.system.damageDiceBonus === -1);
+        await fx.hero.useBasicAction("basic-maneuver");
+        await until(() => fx.hero.system.damageDiceBonus === 0);
+
+        // 5. Shredding Cleave (-1 AC) & Serrated Cleave (1d8 end of round) last through end of Round 2 then expire!
+        const combat = await fx.createCombat({ active: true });
+        await combat.createEmbeddedDocuments("Combatant", [
+            { tokenId: fx.heroToken.id, actorId: fx.hero.id, sceneId: fx.scene.id },
+            { tokenId: fx.enemyToken.id, actorId: fx.enemy.id, sceneId: fx.scene.id },
+        ]);
+        await combat.startCombat();
+        const shred = await addFromPack(fx.hero, "moves", "Shredding Cleave");
+        const serrate = await addFromPack(fx.hero, "moves", "Serrated Cleave");
+        for (const mv of [shred, serrate]) {
+            await fx.hero.update({ "system.poise.value": 60 });
+            const c = await fx.hero.useMove(mv, { skipDialog: true });
+            await until(() => document.querySelector(`.chat-message[data-message-id="${c.id}"] [data-card-action="rollDamage"]`));
+            const b = game.messages.size;
+            clickCard(c, "rollDamage");
+            const dc = await until(() => (game.messages.size > b ? [...game.messages].at(-1) : null));
+            await until(() => document.querySelector(`.chat-message[data-message-id="${dc.id}"] [data-card-action="applyDamage"]`));
+            fx.enemyToken.setTarget(true, { releaseOthers: true });
+            clickCard(dc, "applyDamage", { shift: true });
+            await new Promise((r) => setTimeout(r, 150));
+        }
+        await until(() => fx.enemy.system.ac === 5 && fx.enemy.effects.size === 2);
+
+        // End of Round 1 -> Serrated Cleave ticks 1d8, both survive into Round 2
+        const hpBeforeR1End = fx.enemy.system.health.value;
+        await combat.finishRound();
+        await until(() => fx.enemy.system.health.value < hpBeforeR1End);
+        equal(fx.enemy.system.ac, 5, "Shredding Cleave -1 AC persists after Round 1");
+        equal(fx.enemy.effects.size, 2, "both effects survive into Round 2");
+
+        // Round 2 -> End of Round 2 -> Serrated Cleave ticks again, then BOTH expire!
+        await combat.nextRound();
+        const hpBeforeR2End = fx.enemy.system.health.value;
+        await combat.finishRound();
+        await until(() => fx.enemy.system.health.value < hpBeforeR2End && fx.enemy.effects.size === 0);
+        equal(fx.enemy.system.ac, 6, "Shredding Cleave -1 AC expired at end of Round 2");
     } finally {
         await fx.cleanup();
     }
