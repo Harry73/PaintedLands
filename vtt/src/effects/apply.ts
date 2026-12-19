@@ -6,9 +6,63 @@ import { SYSTEM_ID } from "../config.ts";
 import { esc } from "../chat/html.ts";
 import type { UndoRecord } from "../chat/undo.ts";
 import type { CharacterModel } from "../data/actor.ts";
+import type { PaintedLandsEffectModel } from "../data/effect.ts";
+import { deleteExisting } from "../documents/delete-existing.ts";
 import { clampPoise } from "../rules/dice.ts";
-import type { NextAttackEffectSpec } from "../rules/move-parser.ts";
+import type { MoveStatusSpec, NextAttackEffectSpec } from "../rules/move-parser.ts";
 import { applyTokenDelta } from "../rules/tokens.ts";
+
+/** Build ActiveEffect creation data for a long-lived automated status or time-bound reminder icon. */
+export function buildMoveStatusEffectData(
+    sourceName: string,
+    spec: MoveStatusSpec,
+    currentRound: number,
+): Record<string, unknown> {
+    const changes: { key: string; type: string; value: string }[] = [];
+    if (spec.acMod) changes.push({ key: "system.bonuses.ac", type: "add", value: String(spec.acMod) });
+    if (spec.attackMod) changes.push({ key: "system.bonuses.attack", type: "add", value: String(spec.attackMod) });
+    if (spec.damageDice) changes.push({ key: "system.bonuses.damageDice", type: "add", value: String(spec.damageDice) });
+
+    let expiresAtEndOfRound: number | null = null;
+    if (currentRound > 0) {
+        if (spec.duration === "end-of-round") expiresAtEndOfRound = currentRound;
+        else if (spec.duration === "end-of-next-round") expiresAtEndOfRound = currentRound + 1;
+    }
+
+    const nameSuffix = !spec.reminderOnly && spec.badge ? ` (${spec.badge})` : "";
+    return {
+        name: `${sourceName}${nameSuffix}`,
+        img: spec.img ?? (spec.category === "condition" ? "icons/svg/hazard.svg" : "icons/svg/aura.svg"),
+        system: {
+            category: spec.category,
+            reminderOnly: spec.reminderOnly,
+            bleedFormula: "",
+            endOfRoundDamageFormula: spec.endOfRoundDamageFormula ?? "",
+            endsWithCombat: true,
+            expiresAtEndOfRound,
+            expiresOnTurnStart: spec.duration === "next-turn-start",
+            expiresOnDamage: spec.duration === "on-damage",
+            expiresBelowPoise: spec.duration === "below-poise-50" ? 50 : null,
+            expiresOnManeuver: spec.duration === "on-maneuver",
+            consumeOnAttack: spec.duration === "next-attack",
+            halfNextIncomingHit: Boolean(spec.halfNextIncomingHit),
+            ignoreNextCrit: Boolean(spec.ignoreNextCrit),
+            doubleNextBleed: Boolean(spec.doubleNextBleed),
+            badge: spec.badge,
+            summary: spec.summary,
+            changes,
+        },
+    };
+}
+
+/** Snapshot ActiveEffects for Undo restoration (stripping _id so re-creation never collides). */
+export function snapshotEffectsForUndo(effects: ActiveEffect.Implementation[]): Record<string, unknown>[] {
+    return effects.map((eff) => {
+        const raw = eff.toObject() as unknown as Record<string, unknown>;
+        delete raw._id;
+        return raw;
+    });
+}
 
 /** Build ActiveEffect creation data for a one-shot next-attack buff or debuff (consumed on the bearer's next attack). */
 export function buildNextAttackEffectData(sourceName: string, spec: NextAttackEffectSpec): Record<string, unknown> {
@@ -55,6 +109,14 @@ export interface HitPayload {
     stun?: boolean;
     /** One-shot next-attack debuffs inflicted on the target (e.g. Weakening Thrust -1D, Pinning Thrust -1 to hit). */
     nextAttackEffects?: NextAttackEffectSpec[];
+    /** Long-lived automated debuffs or time-bound reminders inflicted on the target. */
+    statusEffects?: MoveStatusSpec[];
+    /** Whether this hit is a Critical Strike (checked against target's Adamantium Armor). */
+    isCrit?: boolean;
+    /** Non-crit baseline values used if target's Adamantium Armor negates the Critical Strike. */
+    nonCritDamage?: number;
+    nonCritPoiseDamage?: number;
+    nonCritStun?: boolean;
     attackTotal?: number;
     /** Armor tokens the target already spent against this specific attack. */
     armorTokensBonus?: number;
@@ -197,27 +259,74 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
     const update: Record<string, unknown> = {};
     const actorUndo: NonNullable<UndoRecord["actorChanges"]>[number] = { actorUuid: actor.uuid! };
     const summaryLines: string[] = [];
+    const consumedEffectDocs: ActiveEffect.Implementation[] = [];
+
+    let effectiveDamage = hit.damage;
+    let effectiveInstantKill = Boolean(hit.instantKill);
+    let effectivePoiseDamage = hit.poiseDamage ?? 0;
+    let effectiveStun = Boolean(hit.stun);
+
+    // 1. Adamantium Armor: negate the next Critical Strike against this actor
+    if (hit.isCrit) {
+        const critGuard = [...actor.effects].find(
+            (e) => e.active && (e.system as unknown as PaintedLandsEffectModel).ignoreNextCrit && e.id,
+        ) as ActiveEffect.Implementation | undefined;
+        if (critGuard) {
+            effectiveInstantKill = false;
+            effectiveDamage = hit.nonCritDamage ?? effectiveDamage;
+            effectivePoiseDamage = hit.nonCritPoiseDamage ?? effectivePoiseDamage;
+            effectiveStun = hit.nonCritStun ?? effectiveStun;
+            consumedEffectDocs.push(critGuard);
+            summaryLines.push(`<strong>${esc(critGuard.name)}</strong> negated the Critical Strike!`);
+        }
+    }
+
+    // 2. Guard: halve the next incoming attack's damage (not Bleed/DoT ticks)
+    if (!hit.bypassDR && !effectiveInstantKill && effectiveDamage > 0) {
+        const halfGuard = [...actor.effects].find(
+            (e) => e.active && (e.system as unknown as PaintedLandsEffectModel).halfNextIncomingHit && e.id,
+        ) as ActiveEffect.Implementation | undefined;
+        if (halfGuard) {
+            const beforeHalf = effectiveDamage;
+            effectiveDamage = Math.floor(effectiveDamage / 2);
+            consumedEffectDocs.push(halfGuard);
+            summaryLines.push(`<strong>${esc(halfGuard.name)}</strong> halved damage (${beforeHalf} → ${effectiveDamage})`);
+        }
+    }
 
     const prevHealth = sys.health.value;
-    if (hit.instantKill) {
+    let healthDamageTaken = 0;
+    if (effectiveInstantKill) {
         const actualDelta = 0 - prevHealth;
+        healthDamageTaken = prevHealth;
         if (actualDelta !== 0) actorUndo.healthDelta = actualDelta;
         update["system.health.value"] = 0;
         summaryLines.push(`<strong>Instant Kill!</strong> Health ${prevHealth} → <strong>0</strong>`);
-    } else if (hit.damage > 0) {
+    } else if (effectiveDamage > 0) {
         const dr = !hit.bypassDR ? sys.damageReduction : 0;
-        const taken = Math.max(0, hit.damage - dr);
+        const taken = Math.max(0, effectiveDamage - dr);
+        healthDamageTaken = taken;
         const nextHealth = Math.max(0, prevHealth - taken);
         const actualDelta = nextHealth - prevHealth;
         if (actualDelta !== 0) actorUndo.healthDelta = actualDelta;
         update["system.health.value"] = nextHealth;
         const nl = hit.nonlethal ? " (nonlethal)" : "";
-        const drNote = dr > 0 ? ` (${hit.damage} − ${dr} DR)` : "";
+        const drNote = dr > 0 ? ` (${effectiveDamage} − ${dr} DR)` : "";
         summaryLines.push(`Took <strong>${taken}</strong> damage${nl}${drNote}: Health ${prevHealth} → <strong>${nextHealth}</strong>`);
     }
 
-    if (hit.poiseDamage && hit.poiseDamage > 0) {
-        const nextPoise = clampPoise(sys.poise.value - hit.poiseDamage);
+    // 3. Stillness (expiresOnDamage): remove effects that end upon taking Health damage
+    if (healthDamageTaken > 0) {
+        for (const eff of actor.effects) {
+            if (eff.active && (eff.system as unknown as PaintedLandsEffectModel).expiresOnDamage && eff.id) {
+                consumedEffectDocs.push(eff as ActiveEffect.Implementation);
+                summaryLines.push(`Lost <strong>${esc(eff.name)}</strong> on taking damage`);
+            }
+        }
+    }
+
+    if (effectivePoiseDamage > 0) {
+        const nextPoise = clampPoise(sys.poise.value - effectivePoiseDamage);
         const actualDelta = nextPoise - sys.poise.value;
         if (actualDelta !== 0) {
             actorUndo.poiseDelta = actualDelta;
@@ -228,6 +337,15 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
 
     if (Object.keys(update).length) {
         await actor.update(update as never);
+    }
+
+    const deletedEffectSnapshots = consumedEffectDocs.length ? snapshotEffectsForUndo(consumedEffectDocs) : [];
+    if (consumedEffectDocs.length) {
+        await deleteExisting(
+            actor,
+            "ActiveEffect",
+            consumedEffectDocs.map((e) => e.id!).filter(Boolean),
+        );
     }
 
     const createdEffectIds: string[] = [];
@@ -248,7 +366,7 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
         summaryLines.push(`Inflicted <strong>Bleed ${esc(hit.bleedFormula)}</strong>`);
     }
 
-    if (hit.stun) {
+    if (effectiveStun) {
         effectsToCreate.push({
             name: "Stunned",
             img: "icons/svg/daze.svg",
@@ -269,6 +387,17 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
         summaryLines.push(`Inflicted <strong>${esc(hit.sourceName)} (${esc(spec.badge)})</strong> on next attack`);
     }
 
+    const currentRound = game.combat?.round ?? 0;
+    for (const spec of hit.statusEffects ?? []) {
+        effectsToCreate.push(buildMoveStatusEffectData(hit.sourceName, spec, currentRound));
+        const label = !spec.reminderOnly && spec.badge ? `${hit.sourceName} (${spec.badge})` : hit.sourceName;
+        summaryLines.push(
+            spec.reminderOnly
+                ? `Added reminder <strong>${esc(label)}</strong>`
+                : `Inflicted <strong>${esc(label)}</strong>`,
+        );
+    }
+
     if (effectsToCreate.length) {
         const created = (await actor.createEmbeddedDocuments("ActiveEffect", effectsToCreate as never)) as ActiveEffect.Implementation[];
         for (const e of created) if (e.id) createdEffectIds.push(e.id);
@@ -281,6 +410,7 @@ export async function applyHitToActor(actor: Actor.Implementation, hit: HitPaylo
     const undo: UndoRecord = {
         actorChanges: Object.keys(update).length ? [actorUndo] : [],
         createdEffects: createdEffectIds.length ? [{ actorUuid: actor.uuid!, effectIds: createdEffectIds }] : [],
+        deletedEffects: deletedEffectSnapshots.length ? [{ actorUuid: actor.uuid!, effects: deletedEffectSnapshots }] : [],
     };
 
     const html = `

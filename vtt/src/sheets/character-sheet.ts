@@ -51,6 +51,9 @@ function summarizeMove(move: MoveModel): string {
     for (const n of a.nextAttackEffects) {
         parts.push(n.target === "self" ? `Next atk ${n.badge}` : `Target next atk ${n.badge}`);
     }
+    for (const s of a.statusEffects) {
+        if (!s.reminderOnly && s.badge) parts.push(s.target === "self" ? s.badge : `Target ${s.badge}`);
+    }
     if (a.maneuver) parts.push(a.maneuver);
     return parts.join(" · ");
 }

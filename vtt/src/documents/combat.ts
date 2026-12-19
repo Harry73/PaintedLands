@@ -162,9 +162,37 @@ export class PaintedLandsCombat extends Combat {
             if (!actor || !actor.id || seen.has(actor.id)) continue;
             seen.add(actor.id);
             const sys = actor.system as unknown as CharacterModel;
-            if (sys.health.value <= 0) continue;
-            const nextPoise = clampPoise(sys.poise.value + gain);
-            const actualDelta = nextPoise - sys.poise.value;
+
+            // Tick end-of-round DoT effects (e.g. Serrated Cleave 1d8) on living combatants before expiring round effects.
+            if (sys.health.value > 0) {
+                for (const effect of actor.allApplicableEffects()) {
+                    if (!effect.active) continue;
+                    const eorDmg = (effect.system as unknown as PaintedLandsEffectModel).endOfRoundDamageFormula?.trim();
+                    if (!eorDmg) continue;
+                    const roll = await new Roll(eorDmg).evaluate();
+                    await applyHitToActor(actor, {
+                        sourceName: `${effect.name} (${eorDmg} = ${roll.total})`,
+                        damage: roll.total ?? 0,
+                        bypassAC: true,
+                        bypassDR: true,
+                    });
+                }
+            }
+
+            // Expire effects scheduled to end at the end of `endedRound` (e.g. "until the end of this/next round").
+            const expiredIds = [...actor.effects]
+                .filter((e) => {
+                    const exp = (e.system as unknown as PaintedLandsEffectModel).expiresAtEndOfRound;
+                    return exp !== null && exp !== undefined && exp <= endedRound;
+                })
+                .map((e) => e.id!)
+                .filter(Boolean);
+            if (expiredIds.length) await deleteExisting(actor, "ActiveEffect", expiredIds);
+
+            const refreshedSys = actor.system as unknown as CharacterModel;
+            if (refreshedSys.health.value <= 0) continue;
+            const nextPoise = clampPoise(refreshedSys.poise.value + gain);
+            const actualDelta = nextPoise - refreshedSys.poise.value;
             if (actualDelta !== 0) {
                 await actor.update({ "system.poise.value": nextPoise } as never);
                 undoChanges.push({ actorUuid: actor.uuid!, poiseDelta: actualDelta });
@@ -401,6 +429,13 @@ export class PaintedLandsCombat extends Combat {
         if (this.turn === null || context?.skipped) return;
         const actor = combatant?.actor as Actor.Implementation | null;
         if (!actor) return;
+
+        // Expire effects that last "until the beginning of your next turn" (e.g. Guard, Retribution, Unbreakable, Backup Slice).
+        const turnStartExpired = [...actor.effects]
+            .filter((e) => (e.system as unknown as PaintedLandsEffectModel).expiresOnTurnStart)
+            .map((e) => e.id!)
+            .filter(Boolean);
+        if (turnStartExpired.length) await deleteExisting(actor, "ActiveEffect", turnStartExpired);
 
         for (const effect of actor.allApplicableEffects()) {
             if (!effect.active) continue;

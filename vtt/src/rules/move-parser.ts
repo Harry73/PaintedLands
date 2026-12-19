@@ -38,6 +38,34 @@ export interface NextAttackEffectSpec {
     summary: string;
 }
 
+export type StatusDurationKind =
+    | "combat"
+    | "end-of-round"
+    | "end-of-next-round"
+    | "next-turn-start"
+    | "on-damage"
+    | "below-poise-50"
+    | "on-maneuver"
+    | "next-attack";
+
+export interface MoveStatusSpec {
+    target: "self" | "target";
+    category: "buff" | "condition";
+    /** True when the effect is a grayed-out reminder icon only (not mechanically automated). */
+    reminderOnly: boolean;
+    duration: StatusDurationKind;
+    acMod?: number;
+    attackMod?: number;
+    damageDice?: number;
+    endOfRoundDamageFormula?: string;
+    halfNextIncomingHit?: boolean;
+    ignoreNextCrit?: boolean;
+    doubleNextBleed?: boolean;
+    badge: string;
+    img?: string;
+    summary: string;
+}
+
 export interface MoveAutomation {
     isAttack: boolean;
     damageFormula: string;
@@ -50,6 +78,7 @@ export interface MoveAutomation {
     poiseDamage: number;
     bleedFormula: string;
     nextAttackEffects: NextAttackEffectSpec[];
+    statusEffects: MoveStatusSpec[];
     d6Roll: D6RollRule | null;
     maneuver: string;
     aoe: string;
@@ -184,6 +213,313 @@ function parseNextAttackEffect(line: string): NextAttackEffectSpec | null {
     return null;
 }
 
+function parseLongLivedStatusEffect(line: string, isAttackMove: boolean): MoveStatusSpec | null {
+    // --- Tier 1: Fully automated numeric stat modifiers & end-of-round DoT ---
+
+    // Lance of Longinus: "Until the end of the next round, the target has -1 to hit, -1D damage, and -1 AC"
+    if (/^Until the end of the next round, the target has -1 to hit, -1D damage, and -1 AC$/i.test(line)) {
+        return {
+            target: "target",
+            category: "condition",
+            reminderOnly: false,
+            duration: "end-of-next-round",
+            attackMod: -1,
+            damageDice: -1,
+            acMod: -1,
+            badge: "−1 All",
+            img: "icons/svg/downgrade.svg",
+            summary: line,
+        };
+    }
+
+    // Target AC modifier until end of (this|next) round: Shredding Cleave, Axe of the Woodsman, Faltering Thrust
+    const targetAc = line.match(/^(?:The\s+)?target has ([+-]?\d+)\s+AC until the end of the (next )?round$/i);
+    if (targetAc) {
+        const acMod = Number.parseInt(targetAc[1], 10);
+        return {
+            target: "target",
+            category: acMod < 0 ? "condition" : "buff",
+            reminderOnly: false,
+            duration: targetAc[2] ? "end-of-next-round" : "end-of-round",
+            acMod,
+            badge: `${formatSignedBadge(acMod)} AC`,
+            img: acMod < 0 ? "icons/svg/downgrade.svg" : "icons/svg/shield.svg",
+            summary: line,
+        };
+    }
+
+    // Target to-hit modifier until end of (this|next) round: Dazzling Smite
+    const targetHit = line.match(/^(?:The\s+)?target has ([+-]?\d+)\s+to hit until the end of the (next )?round$/i);
+    if (targetHit) {
+        const attackMod = Number.parseInt(targetHit[1], 10);
+        return {
+            target: "target",
+            category: attackMod < 0 ? "condition" : "buff",
+            reminderOnly: false,
+            duration: targetHit[2] ? "end-of-next-round" : "end-of-round",
+            attackMod,
+            badge: `${formatSignedBadge(attackMod)} Hit`,
+            img: attackMod < 0 ? "icons/svg/blind.svg" : "icons/svg/upgrade.svg",
+            summary: line,
+        };
+    }
+
+    // Self AC modifier until end of (this|next) round: Fleet Footwork (+2 AC), Superior Shield Arm (-1 AC)
+    const selfAc = line.match(/^You have ([+-]?\d+)\s+AC until the end of (?:this|the)( next)? round$/i);
+    if (selfAc) {
+        const acMod = Number.parseInt(selfAc[1], 10);
+        return {
+            target: "self",
+            category: acMod < 0 ? "condition" : "buff",
+            reminderOnly: false,
+            duration: selfAc[2] ? "end-of-next-round" : "end-of-round",
+            acMod,
+            badge: `${formatSignedBadge(acMod)} AC`,
+            img: acMod < 0 ? "icons/svg/downgrade.svg" : "icons/svg/shield.svg",
+            summary: line,
+        };
+    }
+
+    // Dual Tactics: "You an a target adjacent ally gain +1 to hit until the end of the next round"
+    const dualHit = line.match(/^You an(?:d)? a target adjacent ally gain ([+-]?\d+) to hit until the end of the (next )?round$/i);
+    if (dualHit) {
+        const attackMod = Number.parseInt(dualHit[1], 10);
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: false,
+            duration: dualHit[2] ? "end-of-next-round" : "end-of-round",
+            attackMod,
+            badge: `${formatSignedBadge(attackMod)} Hit`,
+            img: "icons/svg/upgrade.svg",
+            summary: `${line} (apply ally bonus manually)`,
+        };
+    }
+
+    // Stillness: "You have +1 to hit until the next time you take damage"
+    const onDamageHit = line.match(/^You have ([+-]?\d+) to hit until the next time you take damage$/i);
+    if (onDamageHit) {
+        const attackMod = Number.parseInt(onDamageHit[1], 10);
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: false,
+            duration: "on-damage",
+            attackMod,
+            badge: `${formatSignedBadge(attackMod)} Hit`,
+            img: "icons/svg/upgrade.svg",
+            summary: line,
+        };
+    }
+
+    // Recklessness: "Until you fall below 50 poise, you have -1 AC and +1D damage"
+    const reckless = line.match(/^Until you fall below 50 poise, you have ([+-]?\d+) AC and ([+-]?\d+)D damage$/i);
+    if (reckless) {
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: false,
+            duration: "below-poise-50",
+            acMod: Number.parseInt(reckless[1], 10),
+            damageDice: Number.parseInt(reckless[2], 10),
+            badge: "+1D/−1",
+            img: "icons/svg/combat.svg",
+            summary: line,
+        };
+    }
+
+    // Meteor Cleave: "Until the next time you maneuver, you have -1D damage"
+    const onManeuverDmg = line.match(/^Until the next time you maneuver, you have ([+-]?\d+)D damage$/i);
+    if (onManeuverDmg) {
+        const d = Number.parseInt(onManeuverDmg[1], 10);
+        return {
+            target: "self",
+            category: d < 0 ? "condition" : "buff",
+            reminderOnly: false,
+            duration: "on-maneuver",
+            damageDice: d,
+            badge: formatSignedBadge(d, "D"),
+            img: "icons/svg/downgrade.svg",
+            summary: line,
+        };
+    }
+
+    // Serrated Cleave: "Until the end of the next round, the target takes 1d8 damage at the end of each round."
+    const eorDot = line.match(
+        /^Until the end of the (next )?round, the target takes (\d+d\d+) damage at the end of each round\.?$/i,
+    );
+    if (eorDot) {
+        return {
+            target: "target",
+            category: "condition",
+            reminderOnly: false,
+            duration: eorDot[1] ? "end-of-next-round" : "end-of-round",
+            endOfRoundDamageFormula: eorDot[2],
+            badge: eorDot[2],
+            img: "icons/svg/blood.svg",
+            summary: line,
+        };
+    }
+
+    // --- Tier 2: Automated one-shot defensive / bleed effects ---
+
+    // Guard: "The next attack on you before your next turn deals half damage"
+    if (/^The next attack on you before your next turn deals half damage$/i.test(line)) {
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: false,
+            duration: "next-turn-start",
+            halfNextIncomingHit: true,
+            badge: "½ Dmg",
+            img: "icons/svg/shield.svg",
+            summary: line,
+        };
+    }
+
+    // Adamantium Armor: "Ignore the effects of the next Critical Strike against you this combat"
+    if (/^Ignore the effects of the next Critical Strike against you this combat$/i.test(line)) {
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: false,
+            duration: "combat",
+            ignoreNextCrit: true,
+            badge: "No Crit",
+            img: "icons/svg/shield.svg",
+            summary: line,
+        };
+    }
+
+    // Sawtooth Edge: "Your next move that applies a Bleed effect applies twice as much Bleed instead"
+    if (/^Your next move that applies a Bleed effect applies twice as much Bleed instead$/i.test(line)) {
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: false,
+            duration: "combat",
+            doubleNextBleed: true,
+            badge: "2× Bld",
+            img: "icons/svg/blood.svg",
+            summary: line,
+        };
+    }
+
+    // --- Tier 2 & Tier 3: Reminder-only status icons (grayed out, auto-expired when timed!) ---
+
+    // Skip conditional lines ("If ...", "While ...") and instant attack-bonus lines ("This attack ...")
+    if (/^(?:If|While|This attack)\b/i.test(line)) return null;
+
+    // Cascade: "Your next attack gains two levels of advantage and hits all enemies in combat"
+    if (/^Your next attack gains two levels of advantage/i.test(line)) {
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: true,
+            duration: "next-attack",
+            badge: "1×",
+            img: "icons/svg/aura.svg",
+            summary: line,
+        };
+    }
+
+    // Genesis: "Your next attack that gains benefits based on additional requirements..."
+    if (/^Your next attack that gains benefits based on additional requirements/i.test(line)) {
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: true,
+            duration: "combat",
+            badge: "1×",
+            img: "icons/svg/aura.svg",
+            summary: line,
+        };
+    }
+
+    // Eclipse: "You gain an additional action during your next turn"
+    if (/^You gain an additional action during your next turn$/i.test(line)) {
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: true,
+            duration: "end-of-next-round",
+            badge: "+Act",
+            img: "icons/svg/wing.svg",
+            summary: line,
+        };
+    }
+
+    // Paragon: "The next attack that hits you is fully negated; until that occurs..."
+    if (/^The next attack that hits you is fully negated/i.test(line)) {
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: true,
+            duration: "combat",
+            badge: "Neg",
+            img: "icons/svg/shield.svg",
+            summary: line,
+        };
+    }
+
+    // Rapid Slice: "You automatically repeat this attack during your next turn..."
+    if (/^You automatically repeat this attack during your next turn/i.test(line)) {
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: true,
+            duration: "next-turn-start",
+            badge: "Repeat",
+            img: "icons/svg/combat.svg",
+            summary: line,
+        };
+    }
+
+    // Walk in Shadows / Challenge: "Until your poise falls below 50..." / "Choose a target. Until you fall below 50 poise..."
+    if (/Until (?:you|your poise) falls? below 50(?: poise)?/i.test(line)) {
+        return {
+            target: "self",
+            category: "buff",
+            reminderOnly: true,
+            duration: "below-poise-50",
+            badge: "50+",
+            img: "icons/svg/aura.svg",
+            summary: line,
+        };
+    }
+
+    // Time-bound reminders: detect exact duration phrasing
+    let duration: StatusDurationKind | null = null;
+    if (/until the end of the next round|ends at the end of the next round/i.test(line)) {
+        duration = "end-of-next-round";
+    } else if (/until the beginning of your next turn/i.test(line)) {
+        duration = "next-turn-start";
+    } else if (/until the end of (?:the|this|the current) round|at the end of (?:the|this) round|\bthis round\b/i.test(line)) {
+        duration = "end-of-round";
+    }
+    if (!duration) return null;
+
+    // Determine whether this reminder attaches to the target (on hit Apply) or self (on move execution).
+    // Self-explicit cues first (Bodyguard, Get Behind Me, Hardened Veteran, Retribution, On The Edge, Antimagic Bulwark,
+    // Stalwart, Unbreakable, Invocation Armor, Line of Pikes, Evasive Footwork, Backup Slice, Scoundrel's Slice, Bloodlust).
+    const isTargetDebuff =
+        isAttackMove &&
+        !/\b(?:you are|you gain|you have|your next|your maneuvers|targets you|attacks against you|attack against you)\b/i.test(
+            line,
+        ) &&
+        /\b(?:target|enemy|enemies)\b/i.test(line);
+
+    return {
+        target: isTargetDebuff ? "target" : "self",
+        category: isTargetDebuff ? "condition" : "buff",
+        reminderOnly: true,
+        duration,
+        badge: duration === "next-turn-start" ? "Turn" : "",
+        img: isTargetDebuff ? "icons/svg/hazard.svg" : "icons/svg/aura.svg",
+        summary: line,
+    };
+}
+
 /**
  * Parse a move's `effects` bullet list into structured automation + remaining notes.
  */
@@ -200,6 +536,7 @@ export function parseMoveEffects(rawEffects: readonly string[]): MoveAutomation 
         poiseDamage: 0,
         bleedFormula: "",
         nextAttackEffects: [],
+        statusEffects: [],
         d6Roll: null,
         maneuver: "",
         aoe: "",
@@ -219,17 +556,24 @@ export function parseMoveEffects(rawEffects: readonly string[]): MoveAutomation 
             continue;
         }
 
-        // A conditional or granted block ("If X, ... has the following:") scopes subsequent Critical Strike /
-        // On Attack Roll lines to that condition. Keep the entire block verbatim in notes rather than firing it
-        // unconditionally on every roll.
-        if (/\bfollowing:\s*$/i.test(line)) {
+        // A conditional or granted block ("...following:" or "...critical strikes have:") scopes subsequent sub-lines.
+        // Check whether the header itself is an unconditional lingering reminder (e.g. Hunter's Mark, Backup Slice,
+        // Challenge, Walk in Shadows) before entering the block.
+        if (/(?:\bfollowing|critical strikes have):\s*$/i.test(line)) {
             inD6Block = false;
             inConditionalBlock = true;
+            const blockReminder = parseLongLivedStatusEffect(line, out.isAttack);
+            if (blockReminder) out.statusEffects.push(blockReminder);
             out.notes.push(line);
             continue;
         }
 
         if (inConditionalBlock) {
+            // Append sub-lines onto the block's reminder summary so the hover tooltip shows the full rule text!
+            const lastStatus = out.statusEffects.at(-1);
+            if (lastStatus?.reminderOnly) {
+                lastStatus.summary = `${lastStatus.summary}\n${line}`;
+            }
             out.notes.push(line);
             continue;
         }
@@ -361,6 +705,16 @@ export function parseMoveEffects(rawEffects: readonly string[]): MoveAutomation 
         // Standard AoE targeting notes
         if (/^This attack hits all enemies/i.test(line)) {
             out.aoe = out.aoe ? `${out.aoe}; ${line}` : line;
+            continue;
+        }
+
+        // Long-lived automated statuses (Tier 1 & 2) and time-bound reminder icons (Tier 2 & 3)
+        const statusEff = parseLongLivedStatusEffect(line, out.isAttack);
+        if (statusEff) {
+            out.statusEffects.push(statusEff);
+            // Keep reminder-only lines in notes too so the move chat card still prints the full rule text!
+            if (statusEff.reminderOnly) out.notes.push(line);
+            inD6Block = false;
             continue;
         }
 

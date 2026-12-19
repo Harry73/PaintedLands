@@ -11,11 +11,33 @@ const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 type ActionHandler = (this: EffectsPanel, event: PointerEvent, target: HTMLElement) => void | Promise<void>;
 
-function durationBadge(effect: ActiveEffect.Implementation): string {
+function durationBadge(effect: ActiveEffect.Implementation, sys: PaintedLandsEffectModel): string {
+    if (sys.expiresAtEndOfRound !== null && sys.expiresAtEndOfRound !== undefined) {
+        const curRound = game.combat?.round || 1;
+        const left = Math.max(1, sys.expiresAtEndOfRound - curRound + 1);
+        return `${left}r`;
+    }
     const d = effect.duration as unknown as { units?: string; remaining?: number };
     if (!Number.isFinite(d?.remaining ?? Infinity)) return "";
     if (d.units === "rounds") return `${Math.max(0, d.remaining!)}r`;
     if (d.units === "turns") return `${Math.max(0, d.remaining!)}t`;
+    return "";
+}
+
+function durationNote(sys: PaintedLandsEffectModel): string {
+    if (sys.consumeOnAttack) return "Consumed on next attack.";
+    if (sys.halfNextIncomingHit) return "Halves next incoming attack (expires at start of your next turn).";
+    if (sys.ignoreNextCrit) return "Negates next Critical Strike against you this combat.";
+    if (sys.doubleNextBleed) return "Doubles Bleed dice on your next Bleed move.";
+    if (sys.expiresOnDamage) return "Ends the next time you take Health damage.";
+    if (sys.expiresOnManeuver) return "Ends the next time you Maneuver.";
+    if (sys.expiresBelowPoise !== null && sys.expiresBelowPoise !== undefined) {
+        return `Ends if your Poise falls below ${sys.expiresBelowPoise}.`;
+    }
+    if (sys.expiresOnTurnStart) return "Ends at the start of your next turn.";
+    if (sys.expiresAtEndOfRound !== null && sys.expiresAtEndOfRound !== undefined) {
+        return `Expires at the end of Round ${sys.expiresAtEndOfRound}.`;
+    }
     return "";
 }
 
@@ -56,15 +78,25 @@ export class EffectsPanel extends HandlebarsApplicationMixin(ApplicationV2) {
 
             const sys = effect.system as unknown as PaintedLandsEffectModel;
             const remaining = (effect.duration as { label?: string })?.label;
+            const lifecycle = durationNote(sys);
+            const summaryHtml = sys.summary ? `<p>${esc(sys.summary).replace(/\n/g, "<br/>")}</p>` : "";
+            const categoryLabel = sys.category
+                ? `${sys.category.capitalize()}${sys.reminderOnly ? " · Reminder only (apply manually)" : ""}`
+                : sys.reminderOnly
+                  ? "Reminder only (apply manually)"
+                  : "";
             const tooltip = [
                 `<h4>${esc(effect.name)}</h4>`,
-                sys.category ? `<p><em>${esc(sys.category.capitalize())}</em></p>` : "",
+                categoryLabel ? `<p><em>${esc(categoryLabel)}</em></p>` : "",
                 remaining && Number.isFinite((effect.duration as { remaining?: number }).remaining ?? Infinity)
                     ? `<p>Remaining: ${esc(remaining)}</p>`
                     : "",
                 sys.bleedFormula ? `<p>Bleed: <strong>${esc(sys.bleedFormula)}</strong> at start of turn.</p>` : "",
-                sys.summary ? `<p>${esc(sys.summary)}</p>` : "",
-                sys.consumeOnAttack ? `<p><em>Automatically applied &amp; removed on next attack.</em></p>` : "",
+                sys.endOfRoundDamageFormula
+                    ? `<p>End-of-round damage: <strong>${esc(sys.endOfRoundDamageFormula)}</strong>.</p>`
+                    : "",
+                summaryHtml,
+                lifecycle ? `<p><em>${esc(lifecycle)}</em></p>` : "",
                 effect.description ?? "",
                 effect.isOwner && effect.parent === actor ? `<p class="hint">Left-click to edit, right-click to remove.</p>` : "",
             ].join("");
@@ -73,14 +105,15 @@ export class EffectsPanel extends HandlebarsApplicationMixin(ApplicationV2) {
                 uuid: effect.uuid,
                 name: effect.name,
                 img: effect.img,
-                badge: sys.badge || sys.bleedFormula || durationBadge(effect as ActiveEffect.Implementation),
+                badge: sys.badge || sys.bleedFormula || sys.endOfRoundDamageFormula || durationBadge(effect as ActiveEffect.Implementation, sys),
                 category: sys.category || "other",
+                reminderOnly: Boolean(sys.reminderOnly),
                 tooltip,
             });
         }
 
         const order: Record<string, number> = { buff: 0, condition: 1, other: 2 };
-        effects.sort((a, b) => order[a.category] - order[b.category]);
+        effects.sort((a, b) => Number(a.reminderOnly) - Number(b.reminderOnly) || order[a.category] - order[b.category]);
         return { ...context, effects } as never;
     }
 

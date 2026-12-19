@@ -10,7 +10,11 @@ import type { CharacterModel } from "../data/actor.ts";
 import type { PaintedLandsEffectModel } from "../data/effect.ts";
 import type { MoveModel } from "../data/item.ts";
 import { deleteExisting } from "../documents/delete-existing.ts";
-import { buildNextAttackEffectData } from "../effects/apply.ts";
+import {
+    buildMoveStatusEffectData,
+    buildNextAttackEffectData,
+    snapshotEffectsForUndo,
+} from "../effects/apply.ts";
 import {
     attackDiceFormula,
     clampPoise,
@@ -19,7 +23,7 @@ import {
     matchCritRule,
     type AdvMode,
 } from "../rules/dice.ts";
-import type { CritRule, NextAttackEffectSpec } from "../rules/move-parser.ts";
+import type { CritRule, MoveStatusSpec, NextAttackEffectSpec } from "../rules/move-parser.ts";
 import { checkMovePoiseEligibility } from "../rules/moves.ts";
 import { applyTokenDelta } from "../rules/tokens.ts";
 
@@ -65,6 +69,8 @@ export interface MoveCardState {
     consumedEffects?: string[];
     /** One-shot next-attack debuffs inflicted on hit targets via Apply. */
     targetNextAttackEffects?: NextAttackEffectSpec[];
+    /** Long-lived automated debuffs or time-bound reminders inflicted on hit targets via Apply. */
+    targetStatusEffects?: MoveStatusSpec[];
     maneuver: string;
     aoe: string;
     positionalNote: string;
@@ -209,6 +215,11 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
     for (const t of state.targetNextAttackEffects ?? []) {
         tags.push(`<span class="pl-tag pl-tag-cond">Target Next Attack: ${esc(t.badge)}</span>`);
     }
+    for (const t of state.targetStatusEffects ?? []) {
+        if (!t.reminderOnly && t.badge) {
+            tags.push(`<span class="pl-tag pl-tag-cond">Target: ${esc(t.badge)}</span>`);
+        }
+    }
     if (stuns) tags.push(`<span class="pl-tag pl-tag-cond">Stunned</span>`);
     if (state.maneuver) tags.push(`<span class="pl-tag">${esc(state.maneuver)}</span>`);
     if (state.aoe) tags.push(`<span class="pl-tag">${esc(state.aoe)}</span>`);
@@ -231,7 +242,8 @@ export function renderMoveCardHtml(state: MoveCardState, { undone = false }: { u
             totalPoiseDmg > 0 ||
             state.bleedFormula ||
             stuns ||
-            (state.targetNextAttackEffects?.length ?? 0) > 0,
+            (state.targetNextAttackEffects?.length ?? 0) > 0 ||
+            (state.targetStatusEffects?.length ?? 0) > 0,
     );
 
     return `
@@ -416,20 +428,40 @@ export async function executeMove(
     const auto = move.automation;
     const rolls: Roll[] = [];
 
-    // Collect active one-shot next-attack effects before rolling (only consumed on Attack moves).
+    // Collect active one-shot effects to apply & consume on this move:
+    // - consumeOnAttack effects (on Attack moves)
+    // - doubleNextBleed (Sawtooth Edge) on moves that inflict Bleed
+    // - expiresOnManeuver (Meteor Cleave) on moves that Maneuver
     let critBonusDamageDice = 0;
     let critRangeExpand = 0;
+    let doubleBleed = false;
     const consumedEffectDocs: ActiveEffect.Implementation[] = [];
-    if (auto.isAttack) {
-        for (const eff of actor.allApplicableEffects()) {
-            if (!eff.active) continue;
-            const es = eff.system as unknown as PaintedLandsEffectModel;
+    for (const eff of actor.allApplicableEffects()) {
+        if (!eff.active) continue;
+        const es = eff.system as unknown as PaintedLandsEffectModel;
+        const ownedByActor = (eff.parent as unknown) === actor && Boolean(eff.id);
+        if (auto.isAttack) {
             critBonusDamageDice += es.critBonusDamageDice || 0;
             critRangeExpand += es.critRangeExpand || 0;
-            if (es.consumeOnAttack && (eff.parent as unknown) === actor && eff.id) {
+            if (es.consumeOnAttack && ownedByActor) {
                 consumedEffectDocs.push(eff as ActiveEffect.Implementation);
             }
         }
+        if (auto.bleedFormula && es.doubleNextBleed && !doubleBleed) {
+            doubleBleed = true;
+            if (ownedByActor && !consumedEffectDocs.includes(eff as ActiveEffect.Implementation)) {
+                consumedEffectDocs.push(eff as ActiveEffect.Implementation);
+            }
+        }
+        if (auto.maneuver && es.expiresOnManeuver && ownedByActor && !consumedEffectDocs.includes(eff as ActiveEffect.Implementation)) {
+            consumedEffectDocs.push(eff as ActiveEffect.Implementation);
+        }
+    }
+
+    let effectiveBleedFormula = auto.bleedFormula;
+    if (doubleBleed && effectiveBleedFormula) {
+        const bm = effectiveBleedFormula.match(/^(\d+)d(\d+)$/i);
+        if (bm) effectiveBleedFormula = `${Number.parseInt(bm[1], 10) * 2}d${bm[2]}`;
     }
 
     const effectiveCritRules = expandCritRules(auto.critRules, critRangeExpand);
@@ -535,16 +567,10 @@ export async function executeMove(
         await actor.update(update as never);
     }
 
-    // 6. Consume one-shot next-attack effects on the actor (recording snapshots so Undo restores them!)
-    const deletedEffects: Record<string, unknown>[] = [];
-    const consumedNames: string[] = [];
+    // 6. Consume one-shot effects on the actor (recording snapshots so Undo restores them!)
+    const deletedEffects = consumedEffectDocs.length ? snapshotEffectsForUndo(consumedEffectDocs) : [];
+    const consumedNames = consumedEffectDocs.map((e) => e.name ?? "Effect");
     if (consumedEffectDocs.length) {
-        for (const eff of consumedEffectDocs) {
-            const raw = eff.toObject() as unknown as Record<string, unknown>;
-            delete raw._id;
-            deletedEffects.push(raw);
-            consumedNames.push(eff.name ?? "Effect");
-        }
         await deleteExisting(
             actor,
             "ActiveEffect",
@@ -552,16 +578,27 @@ export async function executeMove(
         );
     }
 
-    // 7. Create any self-targeted one-shot next-attack buffs granted by this move (e.g. Sharpen +1D, Full Draw +1D, Focus Crit+1)
+    // 7. Create any self-targeted next-attack or long-lived status effects granted by this move
     const selfNextSpecs = auto.nextAttackEffects.filter((s) => s.target === "self");
     const targetNextSpecs = auto.nextAttackEffects.filter((s) => s.target === "target");
+    const selfStatusSpecs = auto.statusEffects.filter((s) => s.target === "self");
+    const targetStatusSpecs = auto.statusEffects.filter((s) => s.target === "target");
+    const currentRound = game.combat?.round ?? 0;
+
     const createdEffectIds: string[] = [];
     const grantedEffects: string[] = [];
-    if (selfNextSpecs.length) {
-        const toCreate = selfNextSpecs.map((s) => buildNextAttackEffectData(item.name ?? "Move", s));
-        const created = (await actor.createEmbeddedDocuments("ActiveEffect", toCreate as never)) as ActiveEffect.Implementation[];
+    const effectsToCreate: Record<string, unknown>[] = [];
+    for (const s of selfNextSpecs) {
+        effectsToCreate.push(buildNextAttackEffectData(item.name ?? "Move", s));
+        grantedEffects.push(`Next Attack: ${s.badge}`);
+    }
+    for (const s of selfStatusSpecs) {
+        effectsToCreate.push(buildMoveStatusEffectData(item.name ?? "Move", s, currentRound));
+        if (!s.reminderOnly && s.badge) grantedEffects.push(`${item.name}: ${s.badge}`);
+    }
+    if (effectsToCreate.length) {
+        const created = (await actor.createEmbeddedDocuments("ActiveEffect", effectsToCreate as never)) as ActiveEffect.Implementation[];
         for (const e of created) if (e.id) createdEffectIds.push(e.id);
-        for (const s of selfNextSpecs) grantedEffects.push(`Next Attack: ${s.badge}`);
     }
 
     const state: MoveCardState = {
@@ -592,11 +629,12 @@ export async function executeMove(
         d6PoiseLoss,
         d6Lines: auto.d6Roll?.lines ?? [],
         poiseDamage: auto.poiseDamage,
-        bleedFormula: auto.bleedFormula,
+        bleedFormula: effectiveBleedFormula,
         tokensGainedText: tokenParts.join(", "),
         ...(grantedEffects.length ? { grantedEffects } : {}),
         ...(consumedNames.length ? { consumedEffects: consumedNames } : {}),
         ...(targetNextSpecs.length ? { targetNextAttackEffects: targetNextSpecs } : {}),
+        ...(targetStatusSpecs.length ? { targetStatusEffects: targetStatusSpecs } : {}),
         maneuver: auto.maneuver,
         aoe: auto.aoe,
         positionalNote: auto.positionalNote,

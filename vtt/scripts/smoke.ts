@@ -341,6 +341,53 @@ try {
         // Conditional next-attack debuff (Backup Shot) must stay in notes rather than firing unconditionally
         assert.equal(byName.get("ranged/Backup Shot").automation.nextAttackEffects.length, 0);
 
+        // Tier 1 & 2 automated long-lived status effects (colored)
+        const expectedAuto = [
+            ["axes/Shredding Cleave", "target", "end-of-next-round", { acMod: -1 }],
+            ["axes/Axe of the Woodsman", "target", "end-of-next-round", { acMod: -1 }],
+            ["polearms/Faltering Thrust", "target", "end-of-next-round", { acMod: -1 }],
+            ["blunt/Dazzling Smite", "target", "end-of-round", { attackMod: -1 }],
+            ["polearms/Lance of Longinus", "target", "end-of-next-round", { acMod: -1, attackMod: -1, damageDice: -1 }],
+            ["axes/Serrated Cleave", "target", "end-of-next-round", { endOfRoundDamageFormula: "1d8" }],
+            ["shortblades/Fleet Footwork", "self", "end-of-round", { acMod: 2 }],
+            ["longblades/Superior Shield Arm", "self", "end-of-next-round", { acMod: -1 }],
+            ["blunt/Dual Tactics", "self", "end-of-next-round", { attackMod: 1 }],
+            ["ranged/Stillness", "self", "on-damage", { attackMod: 1 }],
+            ["axes/Recklessness", "self", "below-poise-50", { acMod: -1, damageDice: 1 }],
+            ["axes/Meteor Cleave", "self", "on-maneuver", { damageDice: -1 }],
+            ["blunt/Guard", "self", "next-turn-start", { halfNextIncomingHit: true }],
+            ["blunt/Adamantium Armor", "self", "combat", { ignoreNextCrit: true }],
+            ["shortblades/Sawtooth Edge", "self", "combat", { doubleNextBleed: true }],
+        ] as const;
+        for (const [key, target, dur, props] of expectedAuto) {
+            const eff = byName.get(key).automation.statusEffects.find((s: any) => !s.reminderOnly);
+            assert.ok(eff, `${key} should parse an automated status effect`);
+            assert.equal(eff.target, target, `${key} target`);
+            assert.equal(eff.duration, dur, `${key} duration`);
+            for (const [k, v] of Object.entries(props)) {
+                assert.equal(eff[k], v, `${key}.${k}`);
+            }
+        }
+
+        // Tier 2 & 3 reminder-only icons (grayed out) + zero false positives on instant "This attack ..." moves
+        for (const key of [
+            "ranged/Genesis",
+            "longblades/Eclipse",
+            "blunt/Paragon",
+            "axes/Cascade",
+            "shortblades/Walk in Shadows",
+            "axes/Grievous Cleave",
+            "blunt/Taunt",
+            "ranged/Hunter's Mark",
+            "polearms/Spear of the Desert",
+        ]) {
+            const rem = byName.get(key).automation.statusEffects.find((s: any) => s.reminderOnly);
+            assert.ok(rem, `${key} should parse a reminder-only status`);
+        }
+        for (const key of ["longblades/Pursuit Slash", "longblades/Riposte", "ranged/Double Tap", "ranged/Delayed Shot"]) {
+            assert.equal(byName.get(key).automation.statusEffects.length, 0, `${key} must not create a lingering status`);
+        }
+
         // SpellModel sanity check
         const sp = makeItem(actor, "Spiritbolt", "spell", SpellModel, {
             school: "spiritwresting",

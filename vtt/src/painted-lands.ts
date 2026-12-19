@@ -11,6 +11,7 @@ import { PaintedLandsEffectModel } from "./data/effect.ts";
 import { EquipmentModel, MoveModel, SpellModel } from "./data/item.ts";
 import { PaintedLandsActor } from "./documents/actor.ts";
 import { PaintedLandsCombat, registerCombatHooks } from "./documents/combat.ts";
+import { deleteExisting } from "./documents/delete-existing.ts";
 import { PaintedLandsCharacterSheet } from "./sheets/character-sheet.ts";
 import { PaintedLandsItemSheet } from "./sheets/item-sheet.ts";
 import { registerSocket } from "./socket.ts";
@@ -115,6 +116,21 @@ Hooks.once("init", () => {
             )
             .map((other) => ({ _id: other.id, "system.equipped": false }));
         if (competing.length) void item.actor.updateEmbeddedDocuments("Item", competing as never);
+    }) as never);
+
+    // Expire Poise-threshold effects (e.g. Recklessness, Walk in Shadows, Challenge) if Poise falls below their threshold.
+    Hooks.on("updateActor" as never, ((actor: Actor.Implementation, changed: Record<string, unknown>, _opts: unknown, userId: string) => {
+        if (userId !== game.user?.id) return;
+        if (!foundry.utils.hasProperty(changed, "system.poise")) return;
+        const sys = actor.system as unknown as CharacterModel;
+        const expired = [...actor.effects]
+            .filter((e) => {
+                const threshold = (e.system as unknown as PaintedLandsEffectModel).expiresBelowPoise;
+                return threshold !== null && threshold !== undefined && sys.poise.value < threshold;
+            })
+            .map((e) => e.id!)
+            .filter(Boolean);
+        if (expired.length) void deleteExisting(actor, "ActiveEffect", expired);
     }) as never);
 });
 

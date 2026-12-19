@@ -538,6 +538,63 @@ test("character tokens display red Health (bar1) and blue Poise (bar2) bars", as
     }
 });
 
+test("Tier 1/2 automated statuses (Guard, Adamantium Armor, Stillness, Recklessness) + grayed-out reminders", async () => {
+    const fx = await fixture();
+    try {
+        // 1. Guard halves next incoming hit damage & consumes itself (restorable via Undo!)
+        const guard = await addFromPack(fx.hero, "moves", "Guard");
+        const adamantium = await addFromPack(fx.hero, "moves", "Adamantium Armor");
+        const stillness = await addFromPack(fx.hero, "moves", "Stillness");
+        const genesis = await addFromPack(fx.hero, "moves", "Genesis"); // reminder-only (grayed out)
+
+        await fx.hero.useMove(guard, { skipDialog: true });
+        await fx.hero.useMove(adamantium, { skipDialog: true });
+        await fx.hero.useMove(stillness, { skipDialog: true });
+        await fx.hero.useMove(genesis, { skipDialog: true });
+        await until(() => fx.hero.effects.size === 4 && fx.hero.system.attackBonus === 1);
+
+        // Verify EffectsPanel renders automated icons colored and Genesis grayed out (.pl-effect-reminder)
+        fx.heroToken.control({ releaseOthers: true });
+        await until(() => document.querySelectorAll("#painted-lands-effects-panel .pl-effect-icon").length === 4);
+        equal(document.querySelectorAll("#painted-lands-effects-panel .pl-effect-reminder").length, 1, "Genesis renders grayed out");
+
+        // Incoming 2x crit (12 crit dmg / 6 non-crit base): Adamantium Armor negates crit (12 -> 6),
+        // Guard halves 6 -> 3, and taking 3 HP damage drops Stillness (+1 hit)! Genesis stays untouched.
+        const slash = await addFromPack(fx.enemy, "moves", "Swallow Reversal");
+        await fx.enemy.update({ "system.poise.value": 95 });
+        const card = await fx.enemy.useMove(slash, { skipDialog: true });
+        const st = foundry.utils.deepClone(card.flags["painted-lands"].moveCard);
+        st.naturalRoll = 11; // 2x crit
+        st.baseDamage = 6;
+        st.damageFlatBonus = 0;
+        await card.update({ "flags.painted-lands.moveCard": st });
+
+        await until(() => document.querySelector(`.chat-message[data-message-id="${card.id}"] [data-card-action="applyMove"]`));
+        fx.heroToken.setTarget(true, { releaseOthers: true });
+        const beforeApply = game.messages.size;
+        clickCard(card, "applyMove", { shift: true });
+        const applyMsg = await until(() => (game.messages.size > beforeApply ? [...game.messages].at(-1) : null));
+        equal(fx.hero.system.health.value, 37, "Adamantium Armor negated 2x crit (12 -> 6) and Guard halved 6 -> 3 (40 -> 37)");
+        equal(fx.hero.effects.size, 1, "Adamantium Armor, Guard, and Stillness consumed; Genesis remains");
+        equal(fx.hero.system.attackBonus, 0, "Stillness +1 hit removed on taking damage");
+
+        // Undo the hit -> restores HP AND all 3 consumed effects!
+        await until(() => document.querySelector(`.chat-message[data-message-id="${applyMsg.id}"] [data-action="undo"]`));
+        clickCard(applyMsg, "undo");
+        await until(() => fx.hero.system.health.value === 40 && fx.hero.effects.size === 4 && fx.hero.system.attackBonus === 1);
+
+        // 2. Recklessness grants -1 AC & +1D while Poise >= 50, and auto-expires when Poise drops below 50
+        const reckless = await addFromPack(fx.enemy, "moves", "Recklessness");
+        await fx.enemy.update({ "system.poise.value": 60 });
+        await fx.enemy.useMove(reckless, { skipDialog: true });
+        await until(() => fx.enemy.system.ac === 5 && fx.enemy.system.damageDiceBonus === 1);
+        await fx.enemy.update({ "system.poise.value": 45 });
+        await until(() => fx.enemy.system.ac === 6 && fx.enemy.system.damageDiceBonus === 0);
+    } finally {
+        await fx.cleanup();
+    }
+});
+
 test("one-shot next-attack buffs (+1D) apply automatically, appear in EffectsPanel, consume on attack, and restore on Undo", async () => {
     const fx = await fixture();
     try {

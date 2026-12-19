@@ -1253,6 +1253,16 @@ tr.draggable:hover .pl-drag-handle {
     border-color: #b91c1c;
 }
 
+.pl-effect-icon.pl-effect-reminder {
+    border-color: #6b7280;
+    border-style: dashed;
+    opacity: 0.72;
+}
+
+.pl-effect-icon.pl-effect-reminder img {
+    filter: grayscale(1);
+}
+
 .pl-effect-icon img {
     width: 100%;
     height: 100%;

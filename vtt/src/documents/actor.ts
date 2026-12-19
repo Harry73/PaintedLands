@@ -12,7 +12,9 @@ import {
 } from "../config.ts";
 import { esc } from "../chat/html.ts";
 import type { CharacterModel } from "../data/actor.ts";
+import type { PaintedLandsEffectModel } from "../data/effect.ts";
 import type { EquipmentModel, SpellModel } from "../data/item.ts";
+import { deleteExisting } from "./delete-existing.ts";
 import { promptAndUseMove } from "../rolls/move.ts";
 import { promptAndRollSkill } from "../rolls/skill.ts";
 import { castSpell, chargeSpiritwrest } from "../rolls/spell.ts";
@@ -67,6 +69,15 @@ export class PaintedLandsActor extends Actor {
     async useBasicAction(actionId: string): Promise<ChatMessage.Implementation | null> {
         const action = BASIC_ACTIONS.find((a) => a.id === actionId);
         if (!action) return null;
+        if (actionId === "basic-maneuver") {
+            const maneuverExpired = [...this.effects]
+                .filter((e) => e.active && (e.system as unknown as PaintedLandsEffectModel).expiresOnManeuver)
+                .map((e) => e.id!)
+                .filter(Boolean);
+            if (maneuverExpired.length) {
+                await deleteExisting(this as unknown as Actor.Implementation, "ActiveEffect", maneuverExpired);
+            }
+        }
         const html = `
             <div class="pl-card pl-basic-card">
                 <header class="pl-card-header">

@@ -295,9 +295,12 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
             return;
         }
         const attackTotal = state.isAttack ? effectiveAttackTotal(state) : undefined;
-        const { total: damage, instantKill } = effectiveDamageTotal(state);
+        const { total: damage, instantKill, crit } = effectiveDamageTotal(state);
         const poiseDamage = effectivePoiseDamage(state);
         const stun = effectiveStun(state);
+        const nonCritDamage = Math.max(0, state.baseDamage + state.damageFlatBonus);
+        const nonCritPoiseDamage = state.poiseDamage + (state.d6PoiseLoss ?? 0);
+        const nonCritStun = Boolean(state.d6StunTriggered);
 
         for (const target of targets) {
             const armorEntry = state.armorTokenSpends.find(([u]) => u === target.uuid);
@@ -310,6 +313,11 @@ async function handleCardAction(message: ChatMessage.Implementation, button: HTM
                 bleedFormula: state.bleedFormula || undefined,
                 stun,
                 nextAttackEffects: state.targetNextAttackEffects,
+                statusEffects: state.targetStatusEffects,
+                isCrit: Boolean(crit),
+                nonCritDamage,
+                nonCritPoiseDamage,
+                nonCritStun,
                 attackTotal,
                 armorTokensBonus: armorEntry?.[2] ?? 0,
                 bypassAC: event.shiftKey || !state.isAttack,
