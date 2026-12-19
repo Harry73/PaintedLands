@@ -1177,6 +1177,7 @@ tr.draggable:hover .pl-drag-handle {
     justify-content: center;
     gap: 4px;
     border-radius: 4px;
+    margin-top: 3px;
     margin-right: 4px;
     flex: 0 0 auto;
     width: auto;
@@ -1210,6 +1211,7 @@ tr.draggable:hover .pl-drag-handle {
     background: #215e2f;
     color: #fff;
     font-size: 0.62rem;
+    margin-top: 3px;
     margin-right: 4px;
     flex: 0 0 auto;
 }
